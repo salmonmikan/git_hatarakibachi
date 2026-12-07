@@ -119,6 +119,10 @@ test('registration creates a Sandbox checkout with an atomic attempt and canonic
     }
     if (url === 'https://connect.squareupsandbox.com/v2/online-checkout/payment-links') {
       const body = JSON.parse(init.body)
+      assert.equal(init.headers.get('square-version'), '2026-11-18')
+      assert.equal(body.checkout_options.enable_coupon, false)
+      assert.equal(body.checkout_options.phone_collection, 'HIDDEN')
+      assert.equal(body.checkout_options.accepted_payment_methods, undefined)
       assert.equal(body.idempotency_key, `member-fee-${token}`)
       assert.equal(body.checkout_options.subscription_plan_id, settings.square_plan_variation_id)
       assert.equal(body.quick_pay.location_id, settings.square_location_id)

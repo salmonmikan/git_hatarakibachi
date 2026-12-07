@@ -104,7 +104,9 @@ export async function squareRequest(
 
   const headers = new Headers(init.headers)
   headers.set("authorization", `Bearer ${env.SQUARE_ACCESS_TOKEN}`)
-  headers.set("square-version", env.SQUARE_API_VERSION || SQUARE_API_VERSION)
+  if (!headers.has("square-version")) {
+    headers.set("square-version", env.SQUARE_API_VERSION || SQUARE_API_VERSION)
+  }
   if (init.body && !headers.has("content-type")) {
     headers.set("content-type", "application/json")
   }

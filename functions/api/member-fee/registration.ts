@@ -55,6 +55,7 @@ type RegistrationRequest = {
 
 const REREGISTERABLE_STATUSES = new Set(["CANCELED", "COMPLETED"])
 const PAYMENT_NOTE_PREFIX = "hatarakibachi-member-fee:"
+const CHECKOUT_API_VERSION = "2026-11-18"
 const MAX_REGISTRATION_REQUEST_BYTES = 8192
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -184,6 +185,7 @@ export const onRequestPost = async ({ request, env }: FunctionContext<MemberFeeE
     const origin = new URL(request.url).origin
     const squareResponse = await squareRequest(env, "/v2/online-checkout/payment-links", {
       method: "POST",
+      headers: { "square-version": CHECKOUT_API_VERSION },
       body: JSON.stringify({
         idempotency_key: `member-fee-${attemptToken}`,
         description: "劇団はたらきばち 団員費",
@@ -197,6 +199,8 @@ export const onRequestPost = async ({ request, env }: FunctionContext<MemberFeeE
           location_id: settings.square_location_id,
         },
         checkout_options: {
+          enable_coupon: false,
+          phone_collection: "HIDDEN",
           subscription_plan_id: settings.square_plan_variation_id,
           redirect_url: `${origin}/member-fee/complete`,
         },
