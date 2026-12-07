@@ -23,6 +23,10 @@
         {
           "pattern": "staging.hatarakibachi.com/*",
           "zone_name": "hatarakibachi.com"
+        },
+        {
+          "pattern": "admin-staging.hatarakibachi.com/*",
+          "zone_name": "hatarakibachi.com"
         }
       ]
     }
