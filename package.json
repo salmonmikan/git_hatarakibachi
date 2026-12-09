@@ -28,7 +28,7 @@
     "prop-types": "^15.8.1",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "react-router-dom": "^7.12.0"
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260519.1",
@@ -41,9 +41,9 @@
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^16.4.0",
     "sass": "^1.93.0",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.5",
     "supabase": "^2.74.5",
-    "vite": "^7.3.2",
-    "wrangler": "^4.98.0"
+    "vite": "^7.3.8",
+    "wrangler": "^4.172.1"
   }
 }
