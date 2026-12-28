@@ -85,7 +85,11 @@ ON CONFLICT (id) DO UPDATE SET
 
 WebhookもこのPlan Variation IDで課金プランを選別するため、変更は既存契約の同期への影響を確認して慎重に行ってください。この機能のMigrationとコード配備後はDBのID変更だけなら再配備不要です。Secretsの変更には既存の配備手順による再配備が必要です。
 
-`member_billing.registration_attempt_token` は、各Checkout発行時に生成する変更不能な内部識別子です。Checkout APIの `payment_note` にこの値を埋め込み、Square Checkout上で購入者がメールアドレスを変更しても、初回Paymentから正しい団員へ紐付けられるようにします。メールアドレスは連絡・表示用であり、契約紐付けの主キーには使用しません。
+Checkout発行時に [PaymentLink.order_id](https://developer.squareup.com/reference/square/objects/PaymentLink) を `member_billing.square_checkout_order_id` に保存します。既存リンクの再利用時も、同じ申込・リンクで契約未確定の場合に限り、空欄を補完します。再申込で `registration_attempt_token` が変わると、以前の注文IDはDBトリガーで消去されます。
+
+SubscriptionとInvoiceのどちらが先に届いても、対象プランの最新Subscriptionの [phases[].order_template_id](https://developer.squareup.com/reference/square/objects/Phase) と一致する申込を探します。新規の紐付けは契約IDが未設定の `PENDING` の1件に限ります。Invoiceでは従来のPaymentの `payment_note` 内の申込識別子も利用します。請求ごとの `Invoice.order_id` はPaymentの取得用です。メールアドレスでは照合しません。
+
+[Squareサポートの案内](https://developer.squareup.com/forums/t/sandbox-subscriptions-deactivate-immediately-and-hosted-checkout-creates-no-subscription-us-usd/28886) は、固定額プランで両注文IDが常に得られ、一致することを保証していません。初回の識別情報が不足した場合はSubscriptionが `ignored`、Invoiceが `unmatched` になります。識別子が競合した場合も `unmatched` とし、契約・台帳を更新しません。stagingでは両イベントの処理結果を `square_webhook_events` で確認し、契約IDと初月の入金が同じ団員に反映されたことを確認してください。
 
 既存団員にはMigration時に `member_billing` を自動作成し、新規団員にはDB Triggerで自動作成します。
 

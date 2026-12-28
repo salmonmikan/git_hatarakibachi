@@ -128,11 +128,13 @@ test('registration creates a Sandbox checkout with an atomic attempt and canonic
       assert.equal(body.quick_pay.location_id, settings.square_location_id)
       assert.equal(body.checkout_options.redirect_url, base + '/member-fee/complete')
       assert.deepEqual(body.quick_pay.price_money, { amount: 1000, currency: 'JPY' })
-      return Response.json({ payment_link: { id: 'synthetic-link', url: 'https://checkout.example.test' } })
+      return Response.json({ payment_link: { id: 'synthetic-link', order_id: 'checkout', url: 'https://checkout.example.test' } })
     }
     assert.equal(new URL(url).origin, env.SUPABASE_URL)
     assert.equal(init.method, 'PATCH')
-    return new Response(null, { status: 204 })
+    assert.equal(JSON.parse(init.body).square_checkout_order_id, 'checkout')
+    assert.equal(new URL(url).searchParams.get('square_payment_link_id'), 'is.null')
+    return Response.json([{ id: 1 }])
   })
   const response = await worker.fetch(post(registrationPath, { action: 'start', token, email: 'member@example.test' }), env)
   assert.equal(response.status, 200)
@@ -163,3 +165,29 @@ test('signed webhook retries busy events and acknowledges completed duplicates',
     upstream.mock.restore()
   }
 })
+
+for (const changed of [false, true]) {
+  test('existing checkout backfill ' + (changed ? 'rejects a stale attempt' : 'returns the guarded link'), async t => {
+    let patch
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url === env.SUPABASE_URL + settingsPath) return Response.json([settings])
+      if (url.endsWith('/rpc/get_member_fee_registration')) return Response.json({ id: 1, member: {} })
+      if (url.endsWith('/rpc/claim_member_fee_registration_attempt')) {
+        return Response.json({ result: 'pending', attempt_token: token, billing_email: 'member@example.test', payment_link_id: 'link' })
+      }
+      if (url.endsWith('/payment-links/link')) {
+        return Response.json({ payment_link: { id: 'link', order_id: 'checkout', url: 'https://checkout.example.test' } })
+      }
+      patch = { params: new URL(url).searchParams, body: JSON.parse(init.body) }
+      return Response.json(changed ? [] : [{ id: 1 }])
+    })
+    const response = await worker.fetch(post(registrationPath, { action: 'start', token }), env)
+    assert.equal(patch.params.get('registration_attempt_token'), 'eq.' + token)
+    assert.equal(patch.params.get('square_payment_link_id'), 'eq.link')
+    assert.equal(patch.params.get('square_subscription_id'), 'is.null')
+    assert.equal(patch.params.get('or'), '(square_checkout_order_id.is.null,square_checkout_order_id.eq.checkout)')
+    assert.equal(patch.body.square_checkout_order_id, 'checkout')
+    assert.equal(response.status, changed ? 500 : 200)
+    assert.equal((await response.json()).url, changed ? undefined : 'https://checkout.example.test')
+  })
+}

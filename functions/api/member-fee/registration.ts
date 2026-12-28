@@ -36,6 +36,7 @@ type PaymentLinkResponse = {
   payment_link?: {
     id?: string
     url?: string
+    order_id?: string
   }
 }
 
@@ -88,7 +89,44 @@ async function retrievePaymentLink(env: MemberFeeEnv, paymentLinkId: string) {
     `/v2/online-checkout/payment-links/${encodeURIComponent(paymentLinkId)}`,
   )
   const body = await readJson<PaymentLinkResponse>(response, "Square payment link retrieval")
-  return body.payment_link?.url ?? null
+  return body.payment_link
+}
+
+async function savePaymentLink(
+  env: MemberFeeEnv,
+  billingId: number,
+  attemptToken: string,
+  link: PaymentLinkResponse["payment_link"],
+  existingId?: string,
+) {
+  if (!link?.id || !link.url || (existingId && link.id !== existingId)) {
+    throw new Error("Square payment link response is incomplete or inconsistent")
+  }
+  const orderId = link.order_id?.trim()
+  const params = new URLSearchParams({
+    select: "id",
+    id: `eq.${billingId}`,
+    registration_attempt_token: `eq.${attemptToken}`,
+    subscription_status: "eq.PENDING",
+    square_subscription_id: "is.null",
+    square_payment_link_id: existingId ? `eq.${existingId}` : "is.null",
+  })
+  if (orderId) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(orderId)) throw new Error("Unexpected Square checkout order ID")
+    params.set("or", `(square_checkout_order_id.is.null,square_checkout_order_id.eq.${orderId})`)
+  }
+  const response = await supabaseRequest(env, `/rest/v1/member_billing?${params}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({
+      square_payment_link_id: link.id,
+      square_checkout_order_id: orderId || undefined,
+      updated_at: new Date().toISOString(),
+    }),
+  })
+  const rows = await readJson<Array<{ id: number }>>(response, "member billing payment link update")
+  if (rows.length !== 1) throw new Error("Registration changed during payment link update")
+  return link.url
 }
 
 async function claimRegistrationAttempt(env: MemberFeeEnv, billingId: number, email: string | null) {
@@ -177,8 +215,8 @@ export const onRequestPost = async ({ request, env }: FunctionContext<MemberFeeE
     }
 
     if (claim.payment_link_id) {
-      const existingUrl = await retrievePaymentLink(env, claim.payment_link_id)
-      if (!existingUrl) throw new Error("Existing Square payment link is unavailable")
+      const link = await retrievePaymentLink(env, claim.payment_link_id)
+      const existingUrl = await savePaymentLink(env, row!.id, attemptToken, link, claim.payment_link_id)
       return jsonResponse({ url: existingUrl, existing: true })
     }
 
@@ -210,33 +248,7 @@ export const onRequestPost = async ({ request, env }: FunctionContext<MemberFeeE
       }),
     })
     const squareBody = await readJson<PaymentLinkResponse>(squareResponse, "Square payment link creation")
-    const paymentLinkId = squareBody.payment_link?.id
-    const paymentLinkUrl = squareBody.payment_link?.url
-    if (!paymentLinkId || !paymentLinkUrl) {
-      throw new Error("Square payment link response is incomplete")
-    }
-
-    const updateParams = new URLSearchParams({
-      id: `eq.${row!.id}`,
-      registration_attempt_token: `eq.${attemptToken}`,
-      subscription_status: "eq.PENDING",
-    })
-    const updateResponse = await supabaseRequest(
-      env,
-      `/rest/v1/member_billing?${updateParams.toString()}`,
-      {
-        method: "PATCH",
-        headers: { Prefer: "return=minimal" },
-        body: JSON.stringify({
-          square_payment_link_id: paymentLinkId,
-          updated_at: new Date().toISOString(),
-        }),
-      },
-    )
-    if (!updateResponse.ok) {
-      await readJson(updateResponse, "member billing payment link update")
-    }
-
+    const paymentLinkUrl = await savePaymentLink(env, row!.id, attemptToken, squareBody.payment_link)
     return jsonResponse({ url: paymentLinkUrl })
   } catch (error) {
     console.error("member fee registration failed", error)

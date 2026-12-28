@@ -24,6 +24,7 @@ const PAYMENT_STATUS_LABELS = {
 const REREGISTERABLE_STATUSES = new Set(["CANCELED", "COMPLETED"]);
 const MEMBER_FEE_AMOUNT = 1000;
 const PAYMENT_PAGE_SIZE = 1000;
+const WEBHOOK_ISSUE_LIMIT = 20;
 
 function getCurrentMonth() {
     const parts = new Intl.DateTimeFormat("en-US", {
@@ -36,8 +37,38 @@ function getCurrentMonth() {
     return `${year}-${month}-01`;
 }
 
+function shiftMonth(month, step) {
+    const date = new Date(month);
+    date.setUTCMonth(date.getUTCMonth() + step);
+    return date.toISOString().slice(0, 10);
+}
+
+function PaymentBadge({ payment, monthLabel }) {
+    let tone = "attention";
+    let path = "M12 7v6m0 4v.1";
+    if (!payment) {
+        tone = "muted";
+        path = "M8 12h8";
+    } else if (payment.hasFailed && payment.collectedAmount === 0) {
+        tone = "failed";
+    } else if (payment.collectedAmount === MEMBER_FEE_AMOUNT && !payment.hasFailed) {
+        tone = "paid";
+        path = "m7 12 3 3 7-7";
+    }
+
+    return (
+        <span className="member-fees-payment" data-tone={tone} data-month={monthLabel}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9.5" />
+                <path d={path} />
+            </svg>
+            {payment?.label ?? "入金記録なし"}
+        </span>
+    );
+}
+
 function formatDate(value) {
-    if (!value) return "-";
+    if (!value) return "—";
     return new Intl.DateTimeFormat("ja-JP", {
         timeZone: "Asia/Tokyo",
         year: "numeric",
@@ -152,6 +183,9 @@ export default function AdminMemberFees() {
     const [error, setError] = useState("");
     const [copiedMemberId, setCopiedMemberId] = useState(null);
     const currentMonth = useMemo(() => getCurrentMonth(), []);
+    const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+    const isCurrentMonth = selectedMonth === currentMonth;
+    const monthLabel = isCurrentMonth ? "今月" : `${Number(selectedMonth.slice(5, 7))}月`;
 
     useEffect(() => {
         let alive = true;
@@ -171,7 +205,7 @@ export default function AdminMemberFees() {
                     .select("event_id,event_type,status,detail,received_at")
                     .in("status", ["unmatched", "error"])
                     .order("received_at", { ascending: false })
-                    .limit(20),
+                    .limit(WEBHOOK_ISSUE_LIMIT),
             ]);
 
             if (!alive) return;
@@ -227,11 +261,11 @@ export default function AdminMemberFees() {
 
     const summary = useMemo(() => {
         const active = billingRows.filter((row) => row.subscription_status === "ACTIVE").length;
-        const paid = billingRows.filter((row) => paymentSummaryByMemberAndMonth.get(`${row.member_id}:${currentMonth}`)?.isPaid).length;
-        const failed = billingRows.filter((row) => paymentSummaryByMemberAndMonth.get(`${row.member_id}:${currentMonth}`)?.hasFailed).length;
+        const paid = billingRows.filter((row) => paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`)?.isPaid).length;
+        const failed = billingRows.filter((row) => paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`)?.hasFailed).length;
         const waiting = billingRows.filter((row) => !isRegistered(row)).length;
         return { active, paid, failed, waiting };
-    }, [billingRows, currentMonth, paymentSummaryByMemberAndMonth]);
+    }, [billingRows, selectedMonth, paymentSummaryByMemberAndMonth]);
 
     const copyRegistrationLink = async (row) => {
         const link = `${getPublicSiteOrigin()}/member-fee/register#token=${row.registration_token}`;
@@ -248,8 +282,27 @@ export default function AdminMemberFees() {
 
     return (
         <div className="admin-view member-fees-admin">
-            <h1 className="admin-view__title">Manage Member Fees</h1>
-            <p className="admin-view__hint">Squareの団員費定期決済と月別の入金状況を確認できます。</p>
+            <div className="member-fees-heading">
+                <h1 className="admin-view__title">Manage Member Fees</h1>
+                <div className="member-fees-month" role="group" aria-label="入金対象月">
+                    <button type="button" aria-label="前月" disabled={selectedMonth === "0001-01-01"}
+                        onClick={() => setSelectedMonth(shiftMonth(selectedMonth, -1))}>‹</button>
+                    <input type="month" aria-label="対象年月" min="0001-01" max={currentMonth.slice(0, 7)}
+                        value={selectedMonth.slice(0, 7)}
+                        onChange={({ target }) => {
+                            const month = `${target.value}-01`;
+                            if (/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(target.value) && month >= "0001-01-01" && month <= currentMonth) {
+                                setSelectedMonth(month);
+                            }
+                        }} />
+                    <button type="button" aria-label="翌月" disabled={isCurrentMonth}
+                        onClick={() => setSelectedMonth(shiftMonth(selectedMonth, 1))}>›</button>
+                    <button type="button" disabled={isCurrentMonth} onClick={() => setSelectedMonth(currentMonth)}>今月</button>
+                </div>
+            </div>
+            <p className="admin-view__hint" aria-live="polite">
+                {selectedMonth.slice(0, 4)}年{Number(selectedMonth.slice(5, 7))}月分の入金状況です。契約・登録は現在の状態、最終入金は全期間の記録です。
+            </p>
 
             {error && (
                 <div className="member-fees-alert" role="alert">
@@ -258,47 +311,49 @@ export default function AdminMemberFees() {
             )}
 
             <div className="member-fees-summary" aria-label="団員費サマリー">
-                <div>
-                    <span>有効な定期決済</span>
-                    <strong>{summary.active}</strong>
-                </div>
-                <div>
-                    <span>今月入金済</span>
-                    <strong>{summary.paid}</strong>
-                </div>
-                <div>
-                    <span>今月決済失敗</span>
-                    <strong>{summary.failed}</strong>
-                </div>
-                <div>
-                    <span>登録待ち</span>
-                    <strong>{summary.waiting}</strong>
-                </div>
+                <div>有効な定期決済<strong>{summary.active}<small>人</small></strong></div>
+                <div>登録待ち<strong data-tone="attention">{summary.waiting}<small>人</small></strong></div>
+                <div>{monthLabel}入金済<strong data-tone="paid">{summary.paid}<small>人</small></strong></div>
+                <div>{monthLabel}決済失敗<strong data-tone="failed">{summary.failed}<small>人</small></strong></div>
             </div>
 
             {webhookIssues.length > 0 && (
-                <section className="member-fees-issues" aria-labelledby="member-fee-webhook-issues">
-                    <h2 id="member-fee-webhook-issues">Square連携の要確認イベント</h2>
+                <details className="member-fees-issues">
+                    <summary>
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M12 3 1.8 21h20.4L12 3ZM12 10v4m0 3v.1" />
+                        </svg>
+                        Square連携の要確認イベント {webhookIssues.length === WEBHOOK_ISSUE_LIMIT && "直近"}{webhookIssues.length}件
+                        <small>詳細</small>
+                    </summary>
                     <ul>
                         {webhookIssues.map((event) => (
                             <li key={event.event_id}>
-                                <strong>{event.event_type}</strong>
-                                <span>{event.status}</span>
-                                <span>{event.detail || "詳細なし"}</span>
                                 <time>{formatDate(event.received_at)}</time>
+                                <div>
+                                    {event.status === "unmatched"
+                                        ? "照合できませんでした。団員の登録情報とSquareの記録を確認してください。"
+                                        : "連携に失敗しました。技術詳細を管理者に共有してください。"}
+                                    <details>
+                                        <summary>技術詳細</summary>
+                                        <strong>{event.event_type}（{event.status}）</strong>
+                                        <div>{event.detail || "詳細なし"}</div>
+                                    </details>
+                                </div>
                             </li>
                         ))}
                     </ul>
-                </section>
+                </details>
             )}
 
             <div className="member-fees-table-wrap">
+                <h2>団員別の入金状況<small>{billingRows.length}人</small></h2>
                 <table className="member-fees-table">
                     <thead>
                         <tr>
                             <th>団員</th>
-                            <th>定期決済</th>
-                            <th>今月</th>
+                            <th>定期決済の契約</th>
+                            <th>{monthLabel}の入金</th>
                             <th>最終入金</th>
                             <th>決済メール</th>
                             <th>登録</th>
@@ -306,12 +361,10 @@ export default function AdminMemberFees() {
                     </thead>
                     <tbody>
                         {billingRows.map((row) => {
-                            const currentPaymentSummary = paymentSummaryByMemberAndMonth.get(`${row.member_id}:${currentMonth}`);
+                            const paymentSummary = paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`);
                             const lastPayment = lastPaymentByMember.get(row.member_id);
                             const subscriptionLabel = SUBSCRIPTION_STATUS_LABELS[row.subscription_status] ?? row.subscription_status;
                             const registered = isRegistered(row);
-                            const paymentLabel = currentPaymentSummary?.label
-                                ?? (registered ? "未入金" : "未登録");
                             const deactivated = row.subscription_status === "DEACTIVATED";
                             const memberName = row.member.deleted_at
                                 ? `${row.member.name}（退団済み）`
@@ -320,11 +373,13 @@ export default function AdminMemberFees() {
                             return (
                                 <tr key={row.id}>
                                     <td className="member-fees-table__member">{memberName}</td>
-                                    <td>{subscriptionLabel}</td>
-                                    <td>{paymentLabel}</td>
-                                    <td>{formatDate(lastPayment?.paid_at)}</td>
-                                    <td>{row.billing_email || "-"}</td>
-                                    <td>
+                                    <td data-label="定期決済の契約">
+                                        <span className="member-fees-contract" data-status={row.subscription_status}>{subscriptionLabel}</span>
+                                    </td>
+                                    <td><PaymentBadge payment={paymentSummary} monthLabel={monthLabel} /></td>
+                                    <td data-label="最終入金">{formatDate(lastPayment?.paid_at)}</td>
+                                    <td data-label="決済メール">{row.billing_email || "—"}</td>
+                                    <td data-label="登録">
                                         <button
                                             className="admin-view__button"
                                             type="button"

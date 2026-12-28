@@ -20,6 +20,7 @@ type Money = {
 }
 
 type SquareSubscription = {
+  phases?: Array<{ order_template_id?: string }>
   id?: string
   customer_id?: string
   plan_variation_id?: string
@@ -77,6 +78,7 @@ type BillingRow = {
   square_customer_id: string | null
   square_subscription_id: string | null
   square_payment_link_id: string | null
+  square_checkout_order_id: string | null
   subscription_status: string
   started_at: string | null
   last_payment_at: string | null
@@ -188,7 +190,7 @@ async function markEvent(
 
 async function selectBilling(env: MemberFeeEnv, filterName: string, value: string) {
   const params = new URLSearchParams({
-    select: "id,member_id,billing_email,registration_attempt_token,square_customer_id,square_subscription_id,square_payment_link_id,subscription_status,started_at,last_payment_at",
+    select: "id,member_id,billing_email,registration_attempt_token,square_customer_id,square_subscription_id,square_payment_link_id,square_checkout_order_id,subscription_status,started_at,last_payment_at",
     [filterName]: `eq.${value}`,
     limit: "1",
   })
@@ -213,6 +215,7 @@ async function updateBillingIfUnchanged(
   addNullableSnapshotFilter(params, "registration_attempt_token", billing.registration_attempt_token)
   addNullableSnapshotFilter(params, "square_subscription_id", billing.square_subscription_id)
   addNullableSnapshotFilter(params, "square_payment_link_id", billing.square_payment_link_id)
+  addNullableSnapshotFilter(params, "square_checkout_order_id", billing.square_checkout_order_id)
   addNullableSnapshotFilter(params, "last_payment_at", billing.last_payment_at)
 
   const response = await supabaseRequest(
@@ -246,8 +249,9 @@ async function retrieveOrderPayments(env: MemberFeeEnv, orderId?: string) {
 
   const orderResponse = await squareRequest(env, `/v2/orders/${encodeURIComponent(orderId)}`)
   const orderBody = await readJson<SquareOrderResponse>(orderResponse, "Square order retrieval")
+  if (!orderBody.order) throw new Error("Square order is missing")
   const paymentIds = Array.from(new Set(
-    (orderBody.order?.tenders ?? [])
+    (orderBody.order.tenders ?? [])
       .map((tender) => tender.payment_id || tender.id)
       .filter((id): id is string => Boolean(id)),
   ))
@@ -255,10 +259,11 @@ async function retrieveOrderPayments(env: MemberFeeEnv, orderId?: string) {
   const payments = await Promise.all(paymentIds.map(async (paymentId) => {
     const paymentResponse = await squareRequest(env, `/v2/payments/${encodeURIComponent(paymentId)}`)
     const paymentBody = await readJson<SquarePaymentResponse>(paymentResponse, "Square payment retrieval")
-    return paymentBody.payment ?? null
+    if (!paymentBody.payment) throw new Error("Square payment is missing")
+    return paymentBody.payment
   }))
 
-  return payments.filter((payment): payment is SquarePayment => Boolean(payment))
+  return payments
 }
 
 function attemptTokenFromPaymentNote(note?: string) {
@@ -269,21 +274,43 @@ function attemptTokenFromPaymentNote(note?: string) {
     : null
 }
 
-async function findBillingFromPayments(env: MemberFeeEnv, payments: SquarePayment[]) {
-  for (const payment of payments) {
-    const attemptToken = attemptTokenFromPaymentNote(payment.note)
-    if (!attemptToken) continue
-    const billing = await selectBilling(env, "registration_attempt_token", attemptToken)
-    if (billing) return billing
+// Only an unbound, current attempt may acquire a new subscription.
+async function resolveSubscriptionBilling(
+  env: MemberFeeEnv,
+  subscription: SquareSubscription,
+  payments: SquarePayment[] = [],
+) {
+  if (!subscription.id) throw new Error("Missing subscription ID")
+  const linked = await selectBilling(env, "square_subscription_id", subscription.id)
+  let billing = linked
+  const orderIds = new Set((subscription.phases ?? [])
+    .map(phase => phase.order_template_id)
+    .filter((id): id is string => Boolean(id)))
+  for (const orderId of orderIds) {
+    const candidate = await selectBilling(env, "square_checkout_order_id", orderId)
+    if (!candidate) continue
+    if (billing && billing.id !== candidate.id) return { conflict: true }
+    billing = candidate
   }
-  return null
-}
 
-function paymentsMatchRegistrationAttempt(payments: SquarePayment[], billing: BillingRow) {
-  if (!billing.registration_attempt_token) return false
-  return payments.some(
-    (payment) => attemptTokenFromPaymentNote(payment.note) === billing.registration_attempt_token,
-  )
+  const attempts = new Set(payments
+    .map(payment => attemptTokenFromPaymentNote(payment.note)?.toLowerCase())
+    .filter((token): token is string => Boolean(token)))
+  if (attempts.size > 1) return { conflict: true }
+  for (const attempt of attempts) {
+    if (billing && billing.registration_attempt_token !== attempt) return { conflict: true }
+    billing ??= await selectBilling(env, "registration_attempt_token", attempt)
+  }
+  if (billing?.square_checkout_order_id && orderIds.size && !orderIds.has(billing.square_checkout_order_id)) {
+    return { conflict: true }
+  }
+  if (linked) return { billing: linked }
+  if (billing && !billing.square_subscription_id && billing.subscription_status === "PENDING"
+    && billing.registration_attempt_token && billing.square_payment_link_id
+    && !REREGISTERABLE_STATUSES.has(subscription.status || "")) {
+    return { billing }
+  }
+  return { billing: null }
 }
 
 async function getPaymentByInvoiceId(env: MemberFeeEnv, invoiceId: string) {
@@ -352,7 +379,7 @@ async function processSubscriptionEvent(env: MemberFeeEnv, event: SquareWebhookE
   }
 
   const subscription = await retrieveSubscription(env, webhookSubscription.id)
-  if (!subscription?.id || !subscription.customer_id) {
+  if (subscription?.id !== webhookSubscription.id || !subscription.customer_id) {
     throw new Error("Current Square subscription does not contain required identifiers")
   }
   if (subscription.plan_variation_id !== settings.square_plan_variation_id) {
@@ -360,7 +387,8 @@ async function processSubscriptionEvent(env: MemberFeeEnv, event: SquareWebhookE
     return { status: "ignored" as const, detail: "Subscription currently uses another plan variation" }
   }
 
-  const billing = await selectBilling(env, "square_subscription_id", subscription.id)
+  const { billing, conflict } = await resolveSubscriptionBilling(env, subscription)
+  if (conflict) return { status: "unmatched" as const, detail: "Conflicting subscription checkout identifiers" }
 
   if (REREGISTERABLE_STATUSES.has(subscription.status || "")) {
     if (!billing) {
@@ -416,14 +444,6 @@ function totalRefundedAmount(payments: SquarePayment[]) {
   return payments.reduce((total, payment) => total + (payment.refunded_money?.amount ?? 0), 0)
 }
 
-function shouldLinkSubscription(billing: BillingRow, subscriptionId: string) {
-  if (!billing.square_subscription_id) return true
-  if (billing.square_subscription_id === subscriptionId) return true
-  return billing.subscription_status === "NOT_REGISTERED"
-    || billing.subscription_status === "PENDING"
-    || REREGISTERABLE_STATUSES.has(billing.subscription_status)
-}
-
 async function processInvoiceEvent(env: MemberFeeEnv, event: SquareWebhookEvent, settings: MemberFeeSettings) {
   const webhookInvoice = event.data?.object?.invoice
   if (!webhookInvoice?.id) {
@@ -437,7 +457,7 @@ async function processInvoiceEvent(env: MemberFeeEnv, event: SquareWebhookEvent,
 
   const existingInvoicePayment = await getPaymentByInvoiceId(env, invoice.id)
   const subscription = await retrieveSubscription(env, invoice.subscription_id)
-  if (!subscription) throw new Error("Current Square subscription could not be retrieved")
+  if (subscription?.id !== invoice.subscription_id) throw new Error("Current Square subscription could not be verified")
 
   const isMemberFeePlan = subscription.plan_variation_id === settings.square_plan_variation_id
   if (!isMemberFeePlan && !existingInvoicePayment) {
@@ -445,41 +465,18 @@ async function processInvoiceEvent(env: MemberFeeEnv, event: SquareWebhookEvent,
     return { status: "ignored" as const, detail: "Invoice belongs to another subscription plan" }
   }
 
-  let billing = existingInvoicePayment
-    ? await selectBilling(env, "member_id", String(existingInvoicePayment.member_id))
-    : await selectBilling(env, "square_subscription_id", invoice.subscription_id)
-
-  let payments: SquarePayment[] = []
-  if (!billing) {
-    payments = await retrieveOrderPayments(env, invoice.order_id)
-    billing = await findBillingFromPayments(env, payments)
+  const payments = await retrieveOrderPayments(env, invoice.order_id)
+  const match = isMemberFeePlan ? await resolveSubscriptionBilling(env, subscription, payments) : null
+  if (match?.conflict || (match?.billing && existingInvoicePayment && match.billing.member_id !== existingInvoicePayment.member_id)) {
+    return { status: "unmatched" as const, detail: "Conflicting invoice checkout identifiers" }
   }
 
+  // Historical invoices can still be refunded without changing the current contract.
+  const billing = match?.billing ?? (existingInvoicePayment
+    ? await selectBilling(env, "member_id", String(existingInvoicePayment.member_id))
+    : null)
   if (!billing) {
     return { status: "unmatched" as const, detail: `Invoice ${invoice.id} could not be linked to a member` }
-  }
-
-  const sameSubscription = billing.square_subscription_id === invoice.subscription_id
-  let matchesCurrentAttempt = false
-  if (
-    existingInvoicePayment
-    && !sameSubscription
-    && billing.subscription_status === "PENDING"
-    && billing.registration_attempt_token
-  ) {
-    if (payments.length === 0) {
-      payments = await retrieveOrderPayments(env, invoice.order_id)
-    }
-    matchesCurrentAttempt = paymentsMatchRegistrationAttempt(payments, billing)
-  }
-
-  const canLinkSubscription = isMemberFeePlan && (
-    sameSubscription
-    || matchesCurrentAttempt
-    || (!existingInvoicePayment && shouldLinkSubscription(billing, invoice.subscription_id))
-  )
-  if (!canLinkSubscription && !existingInvoicePayment && !sameSubscription) {
-    return { status: "ignored" as const, detail: "Invoice belongs to a historical subscription" }
   }
 
   const paymentRequest = paymentRequestForInvoice(invoice)
@@ -490,15 +487,6 @@ async function processInvoiceEvent(env: MemberFeeEnv, event: SquareWebhookEvent,
   const currency = paymentRequest?.computed_amount_money?.currency
     || paymentRequest?.total_completed_amount_money?.currency
     || "JPY"
-
-  const needsPaymentDetails = invoice.status === "REFUNDED"
-    || invoice.status === "PARTIALLY_REFUNDED"
-    || invoice.status === "PAID"
-    || invoice.status === "PARTIALLY_PAID"
-    || completedAmount > 0
-  if (needsPaymentDetails && payments.length === 0) {
-    payments = await retrieveOrderPayments(env, invoice.order_id)
-  }
 
   let paymentStatus: "PAID" | "PARTIAL" | "FAILED" | "REFUNDED" | "PARTIALLY_REFUNDED" | null = null
   let amount = completedAmount || computedAmount
@@ -546,7 +534,7 @@ async function processInvoiceEvent(env: MemberFeeEnv, event: SquareWebhookEvent,
     }
   }
 
-  if (canLinkSubscription) {
+  if (match?.billing) {
     const billingUpdate: Record<string, unknown> = {
       last_payment_status: paymentStatus,
       square_customer_id: subscription.customer_id || invoice.primary_recipient?.customer_id || null,
