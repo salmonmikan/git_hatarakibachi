@@ -5,7 +5,7 @@ import "./AdminMemberFees.scss";
 
 const SUBSCRIPTION_STATUS_LABELS = {
     NOT_REGISTERED: "未登録",
-    PENDING: "登録中",
+    PENDING: "登録待ち",
     ACTIVE: "有効",
     PAUSED: "休止中",
     CANCELED: "解約済み",

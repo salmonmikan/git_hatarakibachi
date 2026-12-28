@@ -136,6 +136,9 @@ export default function DashBoard() {
             >
                 <PanelSection title="劇団員管理">
                     <MetricGrid items={memberItems} />
+                    <Link to="member-fees" className="adm-card" data-surface="paper" data-kind="metric" style={{ marginTop: 10 }}>
+                        <div className="adm-card__label" data-color="black">団員費管理</div>
+                    </Link>
                 </PanelSection>
 
                 {/* <PanelSection title="News登録情報管理">
