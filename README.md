@@ -56,7 +56,7 @@ npm run dev
 
 ### 3. Sanity Studio のデプロイ
 
-スキーマ変更や設定変更の本番反映は、対象環境を指定したGitHub ActionsのDeployから行います。CIと同じSHAを使い、DB・CMSの順で反映します。本番フロントは独立したPagesのGit連携で公開します。初回の公開保留手順は [CI/CD運用](docs/ci-cd.md#初回有効化) を参照してください。以下は管理者が単独反映する必要がある場合のコマンドです。
+スキーマ変更や設定変更の本番反映は、対象環境を指定したGitHub ActionsのDeployから行います。CIと同じSHAを使い、DB・CMSの順で反映します。本番フロントは既存のPagesへActionsから公開します。[本番Pagesの設定同期・初回公開手順](docs/production-pages.md) を参照してください。以下は管理者が単独反映する必要がある場合のコマンドです。
 
 ```bash
 cd sanity-studio

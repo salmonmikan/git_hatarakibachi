@@ -1,4 +1,5 @@
 name: Deploy
+run-name: Deploy ${{ github.event.workflow_run.head_sha || inputs.ref || github.sha }}
 
 on:
   workflow_run:
@@ -43,6 +44,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.event.workflow_run.head_branch == 'main' && 'production' || 'staging' }}
@@ -460,3 +462,14 @@ jobs:
       - name: CMS失敗時の案内
         if: ${{ failure() }}
         run: echo "::error::Sanity Studioのビルドまたはデプロイに失敗しました。上記ログとSanityの認証・設定を確認してください。"
+
+  production-pages:
+    needs: [resolve-target, cms]
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' &&
+      needs.resolve-target.outputs.deploy == 'true'
+    uses: ./.github/workflows/production-pages.yml
+    with:
+      sha: ${{ needs.resolve-target.outputs.sha }}
+    secrets:
+      IMG_KEY: ${{ secrets.IMG_KEY }}

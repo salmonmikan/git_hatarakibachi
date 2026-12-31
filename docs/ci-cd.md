@@ -2,7 +2,7 @@
 
 ## Workers staging統合
 
-stagingではdatabase成功後にWorkerとCMSを同じSHAから配備します。本番はDBとCMSをActionsで配備し、フロントとFunctionsは既存のCloudflare Pages Git連携で公開します。Actionsから本番Pagesや本番Workerへの配備は行いません。
+stagingはDB成功後にWorkerとCMSを配備します。productionはDB・CMS成功後に [本番Pagesの設定同期・公開ゲート](production-pages.md) へ進みます。本番Workerへの切替は行いません。
 
 Workerは署名付きプレビューとサーバー側Sanity proxyを維持します。プレビューの登録SecretはSANITY_PREVIEW_READ_TOKENだけです。Cookie署名鍵はこの読取トークンからHKDF-SHA256で導出し、署名用途とrequest originを導出情報へ含めます。SANITY_PREVIEW_SECRETの登録・配備・参照は不要です。配備ジョブは読取トークンをrunnerの一時JSONから--secrets-fileでWorker runtimeへ渡し、値を表示せずfrontend buildへも渡しません。IMG_ORIGINもGitHub VariableからWorkerへ渡します。SANITY_DATASETはstagingを明示します。--keep-varsで今回管理しないWorker側Variablesを保持し、GitHubから指定した項目を更新します。設定値や登録状態は参照していません。
 
@@ -58,7 +58,7 @@ Issue #41で追加したGitHub Actionsの運用境界と、初回設定に必要
   - PRの古い実行は同じConcurrency group内でキャンセルする。
 - `.github/workflows/deploy.yml`
   - stagingでは workflow_call、mainでは workflow_run でpushのCI成功時だけ配備する。手動では workflow_dispatch を使用する。
-  - stagingでは database → worker-staging / cms、productionでは database → cms の順で配備する。
+  - stagingでは database → worker-staging / cms、productionでは database → cms → production-pages（公開ゲート付き） の順で配備する。
   - `main` は `production`、`staging` は `staging` に割り当てる。手動実行ではEnvironmentを選択できる。
   - 最初に指定`ref`を実SHAへ解決し、database・cms・worker-stagingの全ジョブは同じSHAをcheckoutする。`ref` にコミットSHAを指定すると、同じSHAの再実行ができる。適用済みのSupabase migrationは履歴により再適用されない。
   - 手動実行の対象SHAは、productionでは`main`、stagingでは`staging`に含まれるcommitだけを許可する。
@@ -66,9 +66,9 @@ Issue #41で追加したGitHub Actionsの運用境界と、初回設定に必要
 
 ## 初回有効化
 
-初回はマージ前に管理者がCloudflare Pagesのproduction自動公開を一時保留し、現在の公開版を維持します。GitHub Environmentの保護と設定、Pages Productionのビルド・実行時設定を別々に確認します。SquareやService Role等の設定はGitHubからPagesへ同期されません。
+マージ前に管理者がCloudflare Pagesのproduction Git自動公開を停止し、既存の公開版を維持します。GitHub productionを正本に、公開直前に許可した項目のみ同期します。手順と復旧は [本番Pages運用](production-pages.md) を参照してください。
 
-mainのCIと本番DB適用成功後、管理者が member_fee_settings の id=1 に production と本番店舗・プランバリエーションを登録・確認します。未設定時は登録とWebhookが503になり得ます。Studio成功と対象SHAを確認してから、Pagesで同じSHAを一度だけ公開し、自動公開を戻します。通常の疎通確認だけでは設定不足を検出できません。
+初回は本番DBとStudioの配備後に管理者が団員費設定行を確認し、Production Pagesを手動実行します。以後はGit自動公開を停止したままActionsによる自動公開を有効にできます。
 
 ## GitHub Environment設定
 
@@ -89,7 +89,7 @@ Deployのdatabase・worker-staging・cmsは対象Environmentに紐づくため�
 - `SANITY_STUDIO_APP_ID`（staging/productionで別々のSanity Studio deployment app IDを設定）
 - `SANITY_DEPLOY_GRAPHQL`（`true`の場合だけ自動Deploy時にもGraphQLをdeploy）
 
-本番Pagesのビルド用公開設定とFunctions用サーバー設定はCloudflare側で管理します。Actionsの権限は contents: read に限定しています。
+本番公開用の設定は [GitHub productionとPagesの対応表](production-pages.md) を参照してください。Actionsはcontentsとactionsの読み取り権限を使用します。
 
 ## CMSとGraphQL
 
@@ -99,7 +99,7 @@ CMSのbuild/deployではSANITY_STUDIO_DEPLOY_ENVをworkflowの対象Environment�
 
 GraphQLは既存の `sanity-studio/package.json` にある `deploy-graphql` scriptを利用できますが、現行のCLI設定にはGraphQL API定義がなく、フロントエンドもSanity client/GROQ経由で取得しています。そのため通常は実行せず、手動実行の `deploy_graphql` またはEnvironment Variable `SANITY_DEPLOY_GRAPHQL=true` の明示指定時だけ実行します。GraphQL APIを利用する場合は、API定義・schema差分・互換性をレビューしてから有効化します。
 
-本番のPagesビルドとFunctionsの公開はGitHub Actionsと独立しています。Pages側でビルドして dist/ と functions/ を公開します。公開後はトップページと /api/draft を確認してください。
+Production Pagesはmainの同一SHAからビルドし、設定同期後にWranglerでdist/とfunctions/を公開してsmokeを実行します。
 
 この版のPreviewは `SANITY_PREVIEW_READ_TOKEN` だけをruntimeで使用します。staging WorkerではGitHub Secretsから配備し、Pagesへこの版をリリースする場合も同じ読取tokenをruntime secretとして設定します。Cookie署名鍵はHKDFで導出します。frontend bundleへは値を渡しません。各Cloudflare Pages Environmentには、対象datasetを表すruntime Variable `SANITY_DATASET`（`staging` または `production`）を設定します。未知のPages hostnameではこのVariableなしにproductionへfallbackせず、previewを503で停止します。Sanity Presentation Toolが認証済みStudioセッションから生成したPreview URL Secretを `/api/draft` がSanity APIでサーバー側検証し、検証成功時だけ署名付き・期限付きpreview cookieを1時間発行します。`/api/sanity-preview` はそのcookieを検証してdraft queryをSanityへproxyします。再利用可能なPreview SecretをStudioの設定やclient bundleへ埋め込まないでください。
 
