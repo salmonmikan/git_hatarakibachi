@@ -8,6 +8,11 @@ on:
       - completed
     branches:
       - main
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       environment:
@@ -45,12 +50,16 @@ concurrency:
 
 env:
   DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.event.workflow_run.head_branch == 'main' && 'production' || 'staging' }}
-  TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || (inputs.environment == 'production' && 'main' || 'staging')) || github.event.workflow_run.head_sha }}
+  TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || (inputs.environment == 'production' && 'main' || 'staging')) || github.event_name == 'push' && inputs.ref || github.event.workflow_run.head_sha }}
 
 jobs:
   resolve-target:
     name: Resolve target SHA
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success') }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/staging' && inputs.ref == github.sha) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -76,6 +85,8 @@ jobs:
               history|'') ;;
               *) exit 1 ;;
             esac
+          elif [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/staging && "$TARGET_REF" == "$GITHUB_SHA" ]]; then
+            deploy=true
           elif [[ "$EVENT_NAME" == workflow_run && "$CI_BRANCH" == main && "$TARGET_REF" =~ ^[0-9a-f]{40}$ ]]; then
             deploy=true
           else
@@ -97,7 +108,7 @@ jobs:
         env:
           TARGET_SHA: ${{ steps.revision.outputs.sha }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$TARGET_SHA" != "$TARGET_REF" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$TARGET_SHA" != "$TARGET_REF" ]]; then
             echo "::error::チェックアウトしたSHAがCIの対象SHAと一致しません。"
             exit 1
           fi
@@ -109,6 +120,10 @@ jobs:
             echo "::error::指定したrefまたはSHAは${expected_branch}ブランチに含まれていません。"
             exit 1
           fi
+          if [ "${{ github.event_name }}" = "push" ] && [ "$TARGET_SHA" != "$(git rev-parse "origin/$expected_branch")" ]; then
+            echo "::error::この自動配備より新しいcommitがあります。最新commitのCI実行を使用してください。"
+            exit 1
+          fi
 
       - name: 対象SHA解決失敗時の案内
         if: ${{ failure() }}
@@ -117,9 +132,8 @@ jobs:
   database:
     name: Database migrations
     needs: resolve-target
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.event.workflow_run.head_branch == 'main' && 'production' || 'staging' }}
     steps:
       - name: Checkout target SHA
@@ -137,8 +151,56 @@ jobs:
       - name: Pin npm
         run: npm install --global npm@10.9.2
 
+      - name: Check required release settings
+        if: ${{ needs.resolve-target.outputs.deploy == 'true' && env.DEPLOY_ENV == 'staging' }}
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SANITY_AUTH_TOKEN: ${{ secrets.SANITY_AUTH_TOKEN }}
+          SANITY_STUDIO_APP_ID: ${{ vars.SANITY_STUDIO_APP_ID }}
+          SANITY_PREVIEW_READ_TOKEN: ${{ secrets.SANITY_PREVIEW_READ_TOKEN }}
+          IMG_KEY: ${{ secrets.IMG_KEY }}
+          IMG_ORIGIN: ${{ vars.IMG_ORIGIN }}
+        shell: bash
+        run: |
+          required=(SUPABASE_PROJECT_REF SUPABASE_DB_URL VITE_SUPABASE_ANON_KEY CLOUDFLARE_API_TOKEN SANITY_AUTH_TOKEN SANITY_STUDIO_APP_ID)
+          required+=(SANITY_PREVIEW_READ_TOKEN IMG_KEY IMG_ORIGIN)
+          missing=0
+          for name in "${required[@]}"; do
+            if [ -z "${!name}" ]; then
+              echo "::error::必要設定 $name が利用できません。対象Environmentの登録を確認してください。"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       - name: Install dependencies
         run: npm ci
+
+      # Automatic calls already passed these checks in CI at this SHA.
+      - name: Validate manually selected release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && inputs.environment == 'staging' }}
+        run: |
+          npm run lint
+          npm test
+          npm run build
+          npx --no-install wrangler pages functions build functions --outfile "$RUNNER_TEMP/pages-functions-worker.js"
+          npx --no-install wrangler deploy --env staging --dry-run --outdir "$RUNNER_TEMP/worker-staging-build"
+          npm ci --prefix sanity-studio
+          npm run build --prefix sanity-studio
+
+      - name: Validate manually selected migrations
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && inputs.environment == 'staging' }}
+        run: |
+          npx --no-install supabase start --exclude edge-runtime,imgproxy,logflare,mailpit,postgres-meta,realtime,storage-api,studio,supavisor,vector --yes
+          npx --no-install supabase db reset --local --no-seed
+          npx --no-install supabase test db --local
+
+      - name: Stop validation database
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && inputs.environment == 'staging' }}
+        run: npx --no-install supabase stop --no-backup
 
       - name: Validate Supabase connection target
         id: validate_target
@@ -207,6 +269,130 @@ jobs:
           echo "失敗したSQLを確認し、forward-fixマイグレーションで修正してください。必要な場合は、承認済みのSupabaseバックアップまたは復旧ポイントから復元してください。"
           echo "復旧方針の決定と対応が完了した後、同じ対象SHAを指定してこのワークフローを再実行してください。"
 
+  worker-staging:
+    name: Worker (staging)
+    needs:
+      - resolve-target
+      - database
+    if: ${{ needs.resolve-target.outputs.deploy == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - name: Checkout target SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-target.outputs.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Worker deployment settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          SANITY_PREVIEW_READ_TOKEN: ${{ secrets.SANITY_PREVIEW_READ_TOKEN }}
+          # IMG_KEY is shared via a repository secret, not an environment secret.
+          IMG_KEY: ${{ secrets.IMG_KEY }}
+          IMG_ORIGIN: ${{ vars.IMG_ORIGIN }}
+        shell: bash
+        run: |
+          missing=0
+          for name in CLOUDFLARE_API_TOKEN SUPABASE_PROJECT_REF VITE_SUPABASE_ANON_KEY SANITY_PREVIEW_READ_TOKEN IMG_KEY IMG_ORIGIN; do
+            if [ -z "${!name}" ]; then
+              echo "::error::必要設定 $name が利用できません。IMG_KEYはRepository Secret、それ以外はEnvironment stagingの登録先を確認してください。"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Build frontend for staging
+        env:
+          VITE_SUPABASE_URL: https://${{ vars.SUPABASE_PROJECT_REF }}.supabase.co
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_SANITY_DATASET: staging
+        run: npm run build
+
+      - name: Prepare Worker secrets
+        env:
+          SANITY_PREVIEW_READ_TOKEN: ${{ secrets.SANITY_PREVIEW_READ_TOKEN }}
+          IMG_KEY: ${{ secrets.IMG_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SQUARE_ACCESS_TOKEN: ${{ secrets.SQUARE_ACCESS_TOKEN }}
+          SQUARE_WEBHOOK_SIGNATURE_KEY: ${{ secrets.SQUARE_WEBHOOK_SIGNATURE_KEY }}
+          SECRETS_FILE: ${{ runner.temp }}/worker-secrets.json
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const payload = {
+            SANITY_PREVIEW_READ_TOKEN: process.env.SANITY_PREVIEW_READ_TOKEN,
+            IMG_KEY: process.env.IMG_KEY,
+          }
+          // Allow code deployment before Sandbox setup; retain existing optional bindings.
+          for (const name of [
+            'SUPABASE_SERVICE_ROLE_KEY', 'SQUARE_ACCESS_TOKEN', 'SQUARE_WEBHOOK_SIGNATURE_KEY',
+          ]) {
+            if (process.env[name]) payload[name] = process.env[name]
+          }
+          fs.writeFileSync(process.env.SECRETS_FILE, JSON.stringify(payload), { mode: 0o600 })
+          NODE
+
+      - name: Deploy staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SUPABASE_URL: https://${{ vars.SUPABASE_PROJECT_REF }}.supabase.co
+          SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          IMG_ORIGIN: ${{ vars.IMG_ORIGIN }}
+          SECRETS_FILE: ${{ runner.temp }}/worker-secrets.json
+        run: |
+          npx --no-install wrangler deploy \
+            --env staging \
+            --keep-vars \
+            --secrets-file "$SECRETS_FILE" \
+            --var "SUPABASE_URL:$SUPABASE_URL" \
+            --var "SUPABASE_ANON_KEY:$SUPABASE_ANON_KEY" \
+            --var "IMG_ORIGIN:$IMG_ORIGIN" \
+            --var "SANITY_DATASET:staging"
+
+      - name: Remove temporary Worker secrets
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/worker-secrets.json"
+
+      - name: Record staging manual verification checklist
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## stagingの手動動作確認（未完了）
+
+          Workerの配備は完了しました。実環境の動作確認は、Accessへログインして実施してください。
+          自動配備の成功は、以下の確認完了を意味しません。
+
+          - [ ] https://staging.hatarakibachi.com/ でAccessへログインできる
+          - [ ] トップ・About・Memberが表示され、直接アクセス・再読み込みでも表示できる
+          - [ ] 団員・ニュースが表示され、画像が読み込める
+          - [ ] 開発者ツールで /api/web-members と /api/web-sitenews?limit=1 が200のJSONを返す
+          - [ ] stagingのSanity Studioからプレビューを開ける
+          - [ ] 未認証の /api/draft が401となる
+          - [ ] 時間を置いて再確認し、継続したエラーがない
+
+          このworkflowはAccessのサービス認証による自動smoke testを実行しません。
+          EOF
+
+      - name: Worker失敗時の案内
+        if: ${{ failure() }}
+        run: |
+          echo "::error::Staging Workerのbuild/deployに失敗しました。"
+          echo "Pages本番には影響しません。Cloudflare route・GitHub Environment設定・Worker logsを確認してください。"
   cms:
     name: Sanity Studio
     needs:
@@ -242,23 +428,33 @@ jobs:
         run: npm ci
 
       - name: Build Studio
+        env:
+          SANITY_STUDIO_APP_ID: ${{ vars.SANITY_STUDIO_APP_ID }}
+          SANITY_STUDIO_DEPLOY_ENV: ${{ env.DEPLOY_ENV }}
         run: npm run build
 
-      - name: Deploy Studio
+      - name: Validate Studio deployment target
         env:
-          SANITY_AUTH_TOKEN: ${{ secrets.SANITY_AUTH_TOKEN }}
           SANITY_STUDIO_APP_ID: ${{ vars.SANITY_STUDIO_APP_ID }}
         run: |
           if [ -z "$SANITY_STUDIO_APP_ID" ]; then
             echo "::error::このGitHub EnvironmentにSANITY_STUDIO_APP_IDが登録されていません。"
             exit 1
           fi
+
+      - name: Deploy Studio
+        env:
+          SANITY_AUTH_TOKEN: ${{ secrets.SANITY_AUTH_TOKEN }}
+          SANITY_STUDIO_APP_ID: ${{ vars.SANITY_STUDIO_APP_ID }}
+          SANITY_STUDIO_DEPLOY_ENV: ${{ env.DEPLOY_ENV }}
+        run: |
           npm run deploy -- --no-build --schema-required
 
       - name: Deploy GraphQL API (opt-in)
         if: ${{ vars.SANITY_DEPLOY_GRAPHQL == 'true' || inputs.deploy_graphql == true }}
         env:
           SANITY_AUTH_TOKEN: ${{ secrets.SANITY_AUTH_TOKEN }}
+          SANITY_STUDIO_DEPLOY_ENV: ${{ env.DEPLOY_ENV }}
         run: npm run deploy-graphql
 
       - name: CMS失敗時の案内
