@@ -61,6 +61,7 @@ jobs:
         id: mode
         env:
           EVENT_NAME: ${{ github.event_name }}
+          CI_BRANCH: ${{ github.event.workflow_run.head_branch }}
           TARGET: ${{ inputs.environment }}
           MODE: ${{ inputs.mode }}
         run: |
@@ -75,6 +76,10 @@ jobs:
               history|'') ;;
               *) exit 1 ;;
             esac
+          elif [[ "$EVENT_NAME" == workflow_run && "$CI_BRANCH" == main && "$TARGET_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            deploy=true
+          else
+            exit 1
           fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
@@ -92,6 +97,10 @@ jobs:
         env:
           TARGET_SHA: ${{ steps.revision.outputs.sha }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$TARGET_SHA" != "$TARGET_REF" ]]; then
+            echo "::error::チェックアウトしたSHAがCIの対象SHAと一致しません。"
+            exit 1
+          fi
           expected_branch="staging"
           if [ "$DEPLOY_ENV" = "production" ]; then
             expected_branch="main"
