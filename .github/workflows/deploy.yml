@@ -138,22 +138,33 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           node --input-type=module <<'NODE'
-          let valid = false
+          const fail = message => {
+            console.error('::error::' + message)
+            process.exit(1)
+          }
+          const formatError = 'DB_URL_FORMAT 接続URLの書式を確認してください。'
+          const raw = process.env.SUPABASE_DB_URL
+          // Check the original components before URL normalization can hide an invalid port or path.
+          const target = /^postgres(?:ql)?:\/\/postgres\.[a-z0-9]+:[^@/?#\\\s]+@([^:/?#]*)(?::([^/?#]*))?([^?#]*)([?#][\s\S]*)?$/.exec(raw)
+          if (!target || target[1].includes('@')) fail(formatError)
+          const [, host, port, path, suffix] = target
+          if (suffix) fail('DB_URL_SUFFIX クエリやフラグメントは指定できません。')
+          if (/%(?![a-fA-F0-9]{2})/.test(raw)) fail('DB_URL_ENCODING パーセントエンコードの書式を確認してください。')
+          if (!/^[a-z0-9-]+\.pooler\.supabase\.com$/.test(host)) fail('DB_HOST 接続先にSession Poolerのホストを指定してください。')
+          if (port !== '5432') fail('DB_PORT Session Poolerのポートは5432を指定してください。')
+          if (path !== '/postgres') fail('DB_NAME データベース名はpostgresを指定してください。')
+
+          let url
           try {
-            const raw = process.env.SUPABASE_DB_URL
-            const url = new URL(raw)
-            valid = /^postgres(?:ql)?:\/\/postgres\.[a-z0-9]+:[^@/?#\\\s]+@[a-z0-9-]+\.pooler\.supabase\.com:5432\/postgres$/.test(raw) &&
-              !/%(?![a-fA-F0-9]{2})/.test(raw) &&
-              ['postgres:', 'postgresql:'].includes(url.protocol) &&
-              url.hostname.endsWith('.pooler.supabase.com') && url.port === '5432' &&
-              url.username === 'postgres.' + process.env.SUPABASE_PROJECT_REF &&
-              Boolean(url.password) && url.pathname === '/postgres'
+            url = new URL(raw)
           } catch {
             // Never print the URL or the parser error: both may include credentials.
+            fail(formatError)
           }
-          if (!valid) {
-            console.error('SUPABASE_DB_URL must target this environment project via the session pooler on port 5432')
-            process.exit(1)
+          if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.password ||
+              url.hostname !== host || url.port !== port || url.pathname !== path) fail(formatError)
+          if (url.username !== 'postgres.' + process.env.SUPABASE_PROJECT_REF) {
+            fail('DB_PROJECT 接続先プロジェクトが対象環境と一致しません。')
           }
           NODE
 
