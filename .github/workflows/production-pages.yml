@@ -61,7 +61,7 @@ jobs:
     env:
       TARGET_SHA: ${{ inputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 2
@@ -91,7 +91,7 @@ jobs:
           fi
           echo 'publish=true' >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.gate.outputs.publish == 'true'
         with:
           node-version-file: .nvmrc
