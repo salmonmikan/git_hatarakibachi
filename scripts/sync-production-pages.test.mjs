@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { syncProduction } from './sync-production-pages.mjs'
 
 const secrets = ['SANITY_PREVIEW_READ_TOKEN', 'IMG_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
@@ -44,6 +46,51 @@ test('missing inputs and wrong targets never call the API', async () => {
     await assert.rejects(syncProduction({ ...env, ...change }, () => { calls++ }), /PAGES_(INPUT|TARGET)/)
   }
   assert.equal(calls, 0)
+})
+
+test('each target check reports a fixed code before any API call', async () => {
+  let calls = 0
+  for (const [change, code] of [
+    [{ CLOUDFLARE_PAGES_PROJECT: 'other' }, 'PROJECT'],
+    [{ CLOUDFLARE_PAGES_BRANCH: 'preview' }, 'BRANCH'],
+    [{ GITHUB_REF: 'refs/heads/staging' }, 'REF'],
+    [{ DEPLOY_ENV: 'staging' }, 'ENV'],
+    [{ CLOUDFLARE_ACCOUNT_ID: undefined }, 'ACCOUNT'],
+    [{ CLOUDFLARE_ACCOUNT_ID: 'A'.repeat(32) }, 'ACCOUNT'],
+    [{ VITE_SUPABASE_URL: ' ' }, 'SUPABASE_URL'],
+    [{ SUPABASE_PROJECT_REF: undefined }, 'SUPABASE_REF'],
+    [{ VITE_SUPABASE_URL: env.VITE_SUPABASE_URL + '/' }, 'SUPABASE_MATCH'],
+  ]) {
+    await assert.rejects(syncProduction({ ...env, ...change }, () => { calls++ }),
+      { message: 'PAGES_TARGET_' + code })
+  }
+  assert.equal(calls, 0)
+})
+
+test('multiple target errors emit only fixed annotations and never send requests', async () => {
+  const change = { CLOUDFLARE_PAGES_BRANCH: 'private\n::warning::injected', VITE_SUPABASE_URL: '' }
+  let calls = 0
+  await assert.rejects(syncProduction({ ...env, ...change }, () => { calls++ }),
+    { message: 'PAGES_TARGET_BRANCH, PAGES_TARGET_SUPABASE_URL' })
+  assert.equal(calls, 0)
+
+  const script = fileURLToPath(new URL('./sync-production-pages.mjs', import.meta.url))
+  const run = values => spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,globalThis.fetch=()=>process.exit(99)', script,
+  ], { env: { ...env, ...values }, encoding: 'utf8' })
+  const result = run(change)
+  assert.equal(result.status, 1)
+  assert.equal(result.stdout, '')
+  assert.deepEqual(result.stderr.trim().split(/\r?\n/), [
+    '::error::PAGES_TARGET_BRANCH CLOUDFLARE_PAGES_BRANCH が本番ブランチと一致しません。',
+    '::error::PAGES_TARGET_SUPABASE_URL VITE_SUPABASE_URL の検証に失敗しました。',
+  ])
+  const invalid = run({ CLOUDFLARE_ACCOUNT_ID: 'private' })
+  const missing = run({ CLOUDFLARE_ACCOUNT_ID: '' })
+  assert.equal(invalid.status, 1)
+  assert.equal(missing.status, 1)
+  assert.equal(invalid.stderr, missing.stderr)
+  assert.equal(invalid.stderr.trim(), '::error::PAGES_TARGET_ACCOUNT Cloudflareの配備先アカウントの検証に失敗しました。')
 })
 
 test('unsafe project or Git auto-publish prevents PATCH', async () => {
