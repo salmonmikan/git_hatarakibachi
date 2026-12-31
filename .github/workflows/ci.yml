@@ -12,12 +12,24 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  deploy-staging:
+    name: Deploy staging
+    needs:
+      - validate
+      - database
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ github.sha }}
+    secrets: inherit
+
   changes:
     name: Detect database migration changes
     runs-on: ubuntu-latest
@@ -48,7 +60,6 @@ jobs:
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
-
   validate:
     name: Lint and build
     runs-on: ubuntu-latest
@@ -80,12 +91,19 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Test
+        run: npm test
       - name: Build
         run: npm run build
 
       - name: Build Pages Functions
         run: npx --no-install wrangler pages functions build functions --outfile "$RUNNER_TEMP/pages-functions-worker.js"
 
+      - name: Validate Worker build
+        run: npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker-build"
+
+      - name: Validate staging Worker build
+        run: npx --no-install wrangler deploy --env staging --dry-run --outdir "$RUNNER_TEMP/worker-staging-build"
       - name: Install Studio dependencies
         working-directory: sanity-studio
         run: npm ci
@@ -96,7 +114,7 @@ jobs:
 
       - name: CI失敗時の案内
         if: ${{ failure() }}
-        run: echo "::error::Frontend、Pages Functions、またはSanity Studioの検証に失敗しました。上記ログで失敗したステップを確認してください。"
+        run: echo "::error::Frontend、Pages Functions、Worker、またはSanity Studioの検証に失敗しました。上記ログで失敗したステップを確認してください。"
 
   database:
     name: Validate database migrations
@@ -143,6 +161,9 @@ jobs:
 
       - name: Reapply all migrations
         run: npx --no-install supabase db reset --local --no-seed
+
+      - name: Run database tests
+        run: npx --no-install supabase test db --local
 
       - name: Stop local Supabase database
         if: ${{ always() }}

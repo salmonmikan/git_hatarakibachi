@@ -1,0 +1,160 @@
+name: Production Pages
+
+on:
+  workflow_call:
+    secrets:
+      IMG_KEY:
+        required: true
+      # Resolved by the production environment on the publish job.
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      SANITY_PREVIEW_READ_TOKEN:
+        required: false
+      SUPABASE_SERVICE_ROLE_KEY:
+        required: false
+      SQUARE_ACCESS_TOKEN:
+        required: false
+      SQUARE_WEBHOOK_SIGNATURE_KEY:
+        required: false
+    inputs:
+      sha:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 本番DB・Studio配備済みのmain先端の完全なSHA
+        type: string
+        required: true
+      deploy_run:
+        description: 同一SHAの成功した自動Deploy実行ID
+        type: string
+        required: true
+      settings_confirmed:
+        description: 管理者が本番DBの団員費設定行とGit自動公開停止を確認済み
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+# Manual publication shares the parent Deploy lock. Do not reacquire it on workflow_call.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'deploy-production' || format('pages-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' && inputs.sha == github.sha &&
+      ((github.event_name == 'workflow_dispatch' && inputs.settings_confirmed == true) ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_sha == inputs.sha))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      TARGET_SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select publication path
+        id: gate
+        env:
+          POLICY: ${{ vars.PAGES_AUTO_PUBLISH }}
+          DEPLOY_RUN: ${{ inputs.deploy_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ && "$TARGET_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$POLICY" != 'after-db-setup-v1' && "$DEPLOY_RUN" =~ ^[0-9]+$ ]]
+            run="repos/$GITHUB_REPOSITORY/actions/runs/$DEPLOY_RUN"
+            metadata=$(gh api "$run" --jq '[.path,.event,.head_branch,.head_sha,.conclusion,.display_title] | join("|")')
+            [[ "$metadata" == ".github/workflows/deploy.yml|workflow_run|main|$TARGET_SHA|success|Deploy $TARGET_SHA" ]]
+            for job in 'Database migrations' 'Sanity Studio'; do
+              gh api "$run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fxq "$job"
+            done
+          elif [[ "$POLICY" != 'after-db-setup-v1' ]] || ! git cat-file -e 'HEAD^1:.github/workflows/production-pages.yml' 2>/dev/null; then
+            echo '初回公開待ち。DB設定確認後にProduction Pagesを手動実行してください。' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.publish == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.gate.outputs.publish == 'true'
+        run: |
+          npm install --global npm@10.9.2
+          npm ci
+
+      - name: Build production frontend
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          VITE_SANITY_DATASET: production
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_PUBLIC_SITE_URL: ${{ vars.PUBLIC_BASE_URL }}
+        run: |
+          [[ "${VITE_PUBLIC_SITE_URL%/}" == 'https://hatarakibachi.com' ]]
+          npm run build
+
+      - name: Check current main
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" && "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$TARGET_SHA" ]]
+
+      - name: Sync production Pages runtime settings
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          DEPLOY_ENV: production
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          CLOUDFLARE_PAGES_BRANCH: ${{ vars.CLOUDFLARE_PAGES_BRANCH }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          IMG_ORIGIN: ${{ vars.IMG_ORIGIN }}
+          SANITY_PREVIEW_READ_TOKEN: ${{ secrets.SANITY_PREVIEW_READ_TOKEN }}
+          IMG_KEY: ${{ secrets.IMG_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SQUARE_ACCESS_TOKEN: ${{ secrets.SQUARE_ACCESS_TOKEN }}
+          SQUARE_WEBHOOK_SIGNATURE_KEY: ${{ secrets.SQUARE_WEBHOOK_SIGNATURE_KEY }}
+        run: node scripts/sync-production-pages.mjs
+
+      - name: Publish Pages and Functions
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npx --no-install wrangler pages deploy dist --project-name git-hatarakibachi \
+            --branch main --commit-hash "$TARGET_SHA" >/dev/null 2>&1 || {
+            echo "::error::PAGES_PUBLISH 公開結果をCloudflareで確認してください。"
+            exit 1
+          }
+
+      - name: Smoke test Pages and Functions
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+        run: npm run smoke
