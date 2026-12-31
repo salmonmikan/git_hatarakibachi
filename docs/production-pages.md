@@ -41,7 +41,23 @@
 
 ## 停止・復旧
 
-- PAGES_INPUT / PAGES_TARGET は管理者が対応表と対象を照合する。PAGES_PREFLIGHT は対象プロジェクト、Git 自動公開停止、API 権限を確認する。PAGES_SYNC は更新結果を管理画面で確認する。同期できなければ公開しない。
+公開URLはビルド前に検証する。同期時の対象検証は失敗した項目をまとめて通知し、Cloudflare API への送信前に停止する。値・認証情報の有無・API 応答は注釈に含めない。
+
+| 診断コード | 管理者が確認する項目 |
+| --- | --- |
+| PAGES_PUBLIC_URL | PUBLIC_BASE_URL が本番サイトの URL と一致するか。末尾のスラッシュは1つまで許容する。 |
+| PAGES_TARGET_PROJECT | CLOUDFLARE_PAGES_PROJECT と本番 Pages プロジェクト名 |
+| PAGES_TARGET_BRANCH | CLOUDFLARE_PAGES_BRANCH と本番ブランチ名 |
+| PAGES_TARGET_REF | GITHUB_REF が main ブランチの完全な ref か |
+| PAGES_TARGET_ENV | DEPLOY_ENV が production か |
+| PAGES_TARGET_ACCOUNT | Cloudflare 配備先アカウントの形式を管理者が手元で確認する。 |
+| PAGES_TARGET_SUPABASE_URL | VITE_SUPABASE_URL の入力を確認する。 |
+| PAGES_TARGET_SUPABASE_REF | SUPABASE_PROJECT_REF の入力を確認する。 |
+| PAGES_TARGET_SUPABASE_MATCH | VITE_SUPABASE_URL が https://&lt;SUPABASE_PROJECT_REF&gt;.supabase.co と完全一致するか。末尾スラッシュ不可。 |
+| PAGES_INPUT | その他の必須設定を上表に沿って確認する。 |
+| PAGES_PREFLIGHT | 対象プロジェクト、Git 自動公開停止、API 権限を確認する。 |
+| PAGES_SYNC | 更新結果を管理画面で確認する。同期できなければ公開しない。 |
+
 - 同期と公開は別処理。PAGES_PUBLISH や通信断では設定だけ反映された可能性がある。smoke 失敗時は公開済みの可能性もある。管理者が配信 SHA と稼働状況を確認し、必要なら承認を得て旧版へのロールバックと設定復旧を個別に行う。DB は自動で戻らない。
 - 自動公開を停止するには PAGES_AUTO_PUBLISH を無効にし、進行中の実行を確認する。Git 連携へ戻す場合は先に Actions 公開を停止し、DB・設定・公開対象の整合を別途確認したうえで Git 側を再開する。Git 単独ではこの同期と DB ゲートが働かない。
 - 設定追加時は上表、ワークフローの入力、同期許可リスト、[モックテスト](../scripts/sync-production-pages.test.mjs) を一緒に更新する。npm test と actionlint を実行し、必須項目欠落、対象違い、API 失敗、管理外設定の保護を架空入力で確認する。

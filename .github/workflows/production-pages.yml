@@ -111,7 +111,10 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_PUBLIC_SITE_URL: ${{ vars.PUBLIC_BASE_URL }}
         run: |
-          [[ "${VITE_PUBLIC_SITE_URL%/}" == 'https://hatarakibachi.com' ]]
+          [[ "${VITE_PUBLIC_SITE_URL%/}" == 'https://hatarakibachi.com' ]] || {
+            echo "::error::PAGES_PUBLIC_URL PUBLIC_BASE_URL が本番サイトの公開URLと一致しません。"
+            exit 1
+          }
           npm run build
 
       - name: Check current main

@@ -6,15 +6,49 @@ const secretNames = [
   'SQUARE_ACCESS_TOKEN', 'SQUARE_WEBHOOK_SIGNATURE_KEY',
 ]
 
+const targetMessages = {
+  PAGES_TARGET_PROJECT: 'CLOUDFLARE_PAGES_PROJECT が本番Pagesの対象と一致しません。',
+  PAGES_TARGET_BRANCH: 'CLOUDFLARE_PAGES_BRANCH が本番ブランチと一致しません。',
+  PAGES_TARGET_REF: 'GITHUB_REF が本番公開用の実行ブランチと一致しません。',
+  PAGES_TARGET_ENV: 'DEPLOY_ENV が本番環境と一致しません。',
+  PAGES_TARGET_ACCOUNT: 'Cloudflareの配備先アカウントの検証に失敗しました。',
+  PAGES_TARGET_SUPABASE_URL: 'VITE_SUPABASE_URL の検証に失敗しました。',
+  PAGES_TARGET_SUPABASE_REF: 'SUPABASE_PROJECT_REF の検証に失敗しました。',
+  PAGES_TARGET_SUPABASE_MATCH: 'VITE_SUPABASE_URL と SUPABASE_PROJECT_REF の対応が正しくありません。',
+}
+
+class TargetError extends Error {
+  constructor(codes) {
+    super(codes.join(', '))
+    this.codes = codes
+  }
+}
+
+function validInput(value) {
+  return typeof value === 'string' && Boolean(value.trim())
+}
+
 function required(value) {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('PAGES_INPUT')
+  if (!validInput(value)) throw new Error('PAGES_INPUT')
   return value
 }
 
 export async function syncProduction(env, request = fetch) {
-  if (env.CLOUDFLARE_PAGES_PROJECT !== project || env.CLOUDFLARE_PAGES_BRANCH !== 'main' ||
-      env.GITHUB_REF !== 'refs/heads/main' || env.DEPLOY_ENV !== 'production' ||
-      !/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID)) throw new Error('PAGES_TARGET')
+  const errors = []
+  if (env.CLOUDFLARE_PAGES_PROJECT !== project) errors.push('PAGES_TARGET_PROJECT')
+  if (env.CLOUDFLARE_PAGES_BRANCH !== 'main') errors.push('PAGES_TARGET_BRANCH')
+  if (env.GITHUB_REF !== 'refs/heads/main') errors.push('PAGES_TARGET_REF')
+  if (env.DEPLOY_ENV !== 'production') errors.push('PAGES_TARGET_ENV')
+  if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID)) errors.push('PAGES_TARGET_ACCOUNT')
+
+  const urlValid = validInput(env.VITE_SUPABASE_URL)
+  const refValid = validInput(env.SUPABASE_PROJECT_REF)
+  if (!urlValid) errors.push('PAGES_TARGET_SUPABASE_URL')
+  if (!refValid) errors.push('PAGES_TARGET_SUPABASE_REF')
+  if (urlValid && refValid && env.VITE_SUPABASE_URL !== 'https://' + env.SUPABASE_PROJECT_REF + '.supabase.co') {
+    errors.push('PAGES_TARGET_SUPABASE_MATCH')
+  }
+  if (errors.length) throw new TargetError(errors)
 
   const vars = {
     SUPABASE_URL: env.VITE_SUPABASE_URL,
@@ -22,9 +56,6 @@ export async function syncProduction(env, request = fetch) {
     SANITY_DATASET: 'production',
     SQUARE_ENVIRONMENT: 'production',
     IMG_ORIGIN: env.IMG_ORIGIN,
-  }
-  if (required(vars.SUPABASE_URL) !== 'https://' + required(env.SUPABASE_PROJECT_REF) + '.supabase.co') {
-    throw new Error('PAGES_TARGET')
   }
   const env_vars = {}
   for (const [name, value] of Object.entries(vars)) env_vars[name] = { type: 'plain_text', value: required(value) }
@@ -52,9 +83,13 @@ export async function syncProduction(env, request = fetch) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   syncProduction(process.env).catch(error => {
-    const code = ['PAGES_INPUT', 'PAGES_TARGET', 'PAGES_PREFLIGHT', 'PAGES_SYNC'].includes(error?.message)
+    process.exitCode = 1
+    if (error instanceof TargetError) {
+      for (const code of error.codes) console.error('::error::' + code + ' ' + targetMessages[code])
+      return
+    }
+    const code = ['PAGES_INPUT', 'PAGES_PREFLIGHT', 'PAGES_SYNC'].includes(error?.message)
       ? error.message : 'PAGES_SYNC'
     console.error('::error::' + code + ' 本番Pagesの設定同期を中止しました。運用手順を確認してください。')
-    process.exitCode = 1
   })
 }
