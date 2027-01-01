@@ -1,14 +1,16 @@
+import { useState } from "react";
 import FormField from "../FormField.jsx";
 import { useAdminCtx } from "../../hooks/useAdminCtx.js";
 import EntityEditModal from "../EntityEditModal.jsx";
 
 import "./AdminEditModal.scss";
+import "./UpdateCategories.scss";
 
 const DEFAULTS = {
     update_date: new Date().toISOString().split('T')[0],
     update_title: "",
     update_description: "",
-    categories: "", // カンマ区切りの文字列として扱う（入力時）
+    categories: [],
 };
 
 const COERCE = {
@@ -20,6 +22,77 @@ const COERCE = {
         return String(v ?? "").split(",").map(s => s.trim()).filter(Boolean);
     },
 };
+
+function CategoryPicker({ rows, selected, onChange, disabled }) {
+    const [draft, setDraft] = useState("");
+    const [added, setAdded] = useState([]);
+    const options = [...new Set([...rows.flatMap(row => COERCE.categories(row.categories)), ...added, ...selected])];
+    const pending = COERCE.categories(draft);
+
+    function addCategories() {
+        if (!pending.length) return;
+        setAdded([...new Set([...added, ...pending])]);
+        onChange([...new Set([...selected, ...pending])]);
+        setDraft("");
+    }
+
+    return (
+        <div className="mem-form__field update-categories">
+            <span className="mem-form__label" id="categories-label">カテゴリ</span>
+            <details
+                onBlur={event => {
+                    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                        event.currentTarget.open = false;
+                    }
+                }}
+                onKeyDown={event => {
+                    if (event.key === "Escape" && event.currentTarget.open && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        event.currentTarget.open = false;
+                        event.currentTarget.querySelector("summary").focus();
+                    }
+                }}
+            >
+                <summary className="mem-form__input" aria-labelledby="categories-label categories-value">
+                    <span id="categories-value">{selected.join("、") || "選択してください（複数可）"}</span>
+                </summary>
+                <div className="update-categories__panel">
+                    {options.map(category => (
+                        <label key={category}>
+                            <input
+                                type="checkbox"
+                                checked={selected.includes(category)}
+                                disabled={disabled}
+                                onChange={event => onChange(event.target.checked
+                                    ? [...selected, category]
+                                    : selected.filter(item => item !== category))}
+                            />
+                            {category}
+                        </label>
+                    ))}
+                    <div className="update-categories__add">
+                        <input
+                            name="categories"
+                            className="mem-form__input"
+                            placeholder="新しいカテゴリ"
+                            aria-label="新しいカテゴリ"
+                            value={draft}
+                            disabled={disabled}
+                            onChange={event => setDraft(event.target.value)}
+                            onKeyDown={event => {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                    event.preventDefault();
+                                    addCategories();
+                                }
+                            }}
+                        />
+                        <button type="button" disabled={disabled || !pending.length} onClick={addCategories}>追加</button>
+                    </div>
+                </div>
+            </details>
+        </div>
+    );
+}
 
 export default function UpdateInfoEditModal() {
     const { lists } = useAdminCtx();
@@ -66,16 +139,12 @@ export default function UpdateInfoEditModal() {
                         />
                     </FormField>
 
-                    <FormField label="カテゴリ (カンマ区切り)">
-                        <input
-                            name="categories"
-                            className="mem-form__input"
-                            placeholder="例: パフォーマンス, バグ修正"
-                            value={form.categories}
-                            onChange={onChange}
-                            disabled={busy || loading}
-                        />
-                    </FormField>
+                    <CategoryPicker
+                        rows={lists.updates.data ?? []}
+                        selected={COERCE.categories(form.categories)}
+                        onChange={(value) => onChange({ target: { name: "categories", value } })}
+                        disabled={busy || loading}
+                    />
                 </>
             )}
         />

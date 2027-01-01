@@ -9,11 +9,12 @@ export default function AdminCredits() {
     const ctx = useAdminCtx();
     const { data: credits, loading: creditsLoading, error: creditsError } = ctx.lists.credits;
 
-    if (creditsLoading) return <div className="admin-view">Loading...</div>;
+
     if (creditsError) return <div className="admin-view">Error: {creditsError}</div>;
 
     return (
         <>
+            {creditsLoading && <div role="status">読み込み中…</div>}
             <AdminSearch
                 ctx={ctx}
                 credits={credits}>
