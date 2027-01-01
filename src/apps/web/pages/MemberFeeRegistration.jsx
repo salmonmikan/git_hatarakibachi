@@ -58,7 +58,7 @@ export default function MemberFeeRegistration({ onEntered }) {
 
     useLayoutEffect(() => {
         // 同じパスへの貼り直しはページを再読込しないため、同じリンクでも再照会する。
-        const receiveLink = () => {
+        const receiveLink = (event) => {
             if (window.location.pathname !== REGISTRATION_PATH || !window.location.hash.startsWith("#token=")) return;
             const token = tokenFromHash();
             clearRegistrationToken();
@@ -70,7 +70,8 @@ export default function MemberFeeRegistration({ onEntered }) {
                 }
             }
             window.history.replaceState(window.history.state, "", REGISTRATION_PATH);
-            setLink((prev) => ({ token, revision: prev.revision + 1 }));
+            // 初回はストレージが使えなくても初期値で照会済み。貼り直し時だけ再作成する。
+            setLink((prev) => !event && prev.token === token ? prev : { token, revision: prev.revision + 1 });
         };
         window.addEventListener("hashchange", receiveLink);
         receiveLink();
