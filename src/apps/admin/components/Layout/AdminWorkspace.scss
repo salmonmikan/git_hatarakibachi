@@ -125,7 +125,6 @@ body:has(.workspace-menu[open]) { overflow: hidden; }
         min-height: 40px;
         display: flex;
         align-items: center;
-        border-bottom: $border;
     }
     .workspace-between + .workspace-row,
     h2 + .workspace-row,
@@ -197,7 +196,7 @@ body:has(.workspace-menu[open]) { overflow: hidden; }
         section { padding: 14px; }
         .workspace-grid { gap: 14px; }
         .workspace-row { padding: 10px 0; }
-        .workspace-sites { grid-template-columns: minmax(0, 1fr); gap: 0; }
+        .workspace-sites { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
     }
     .workspace-update {
         &__item { grid-template-columns: minmax(0, 1fr); }
