@@ -26,13 +26,13 @@ export default function CreditEditModal() {
     return (
         <EntityEditModal
             list={lists.credits}
-            entityName="Credit"
+            entityName="クレジット"
             defaults={CREDIT_DEFAULTS}
             coerce={CREDIT_COERCE}
             extras={{ members, membersLoading }}
             renderFields={({ form, onChange, busy, loading, extras }) => (
                 <>
-                    <FormField label="relational member *必須">
+                    <FormField label="劇団員 *必須">
                         <select
                             name="member_id"
                             className="mem-form__input"

@@ -1,6 +1,7 @@
 import { Routes, Route } from "react-router-dom";
 import Login from "./pages/Login";
 import AdminLayout from "./components/Layout/AdminLayout.jsx";
+import ExternalTools from "./pages/ExternalTools.jsx";
 import Dashboard from "./pages/DashBoard.jsx";
 import AdminMembers from "./pages/AdminMembers.jsx";
 import MemberEditModal from "./components/Modal/MemberEditModal.jsx";
@@ -34,6 +35,7 @@ export default function AdminApp() {
             <Route path=":id" element={<UpdateInfoEditModal />} />
           </Route>
           <Route path="member-fees" element={<AdminMemberFees />} />
+          <Route path="tools" element={<ExternalTools />} />
           <Route path="analytics" element={<AnalyticsEmbed />} />
         </Route>
       </Route>

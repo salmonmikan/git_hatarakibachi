@@ -129,7 +129,7 @@ export default function MemberEditModal() {
     return (
         <EntityEditModal
             list={lists.members}
-            entityName="Member"
+            entityName="劇団員"
             defaults={MEMBER_DEFAULTS}
             coerce={MEMBER_COERCE}
             preparePayload={preparePayload}
@@ -282,7 +282,7 @@ export default function MemberEditModal() {
                         </select>
                     </FormField>
 
-                    <FormField label="メンバー状態フラグ *必須">
+                    <FormField label="表示状態 *必須">
                         <select
                             name="state_flag"
                             className="mem-form__input"
