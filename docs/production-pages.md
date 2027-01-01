@@ -41,7 +41,7 @@
 
 ## 停止・復旧
 
-公開URLはビルド前に検証する。同期時の対象検証は失敗した項目をまとめて通知し、Cloudflare API への送信前に停止する。値・認証情報の有無・API 応答は注釈に含めない。
+公開URLはビルド前に検証する。同期時は公開対象、必須入力の順に検証する。失敗した段階の全項目をまとめて通知し、Cloudflare API への送信前に停止する。値・長さ・入力不備の理由・API 応答は注釈に含めない。
 
 | 診断コード | 管理者が確認する項目 |
 | --- | --- |
@@ -54,7 +54,7 @@
 | PAGES_TARGET_SUPABASE_URL | VITE_SUPABASE_URL の入力を確認する。 |
 | PAGES_TARGET_SUPABASE_REF | SUPABASE_PROJECT_REF の入力を確認する。 |
 | PAGES_TARGET_SUPABASE_MATCH | VITE_SUPABASE_URL が https://&lt;SUPABASE_PROJECT_REF&gt;.supabase.co と完全一致するか。末尾スラッシュ不可。 |
-| PAGES_INPUT | その他の必須設定を上表に沿って確認する。 |
+| PAGES_INPUT | 注釈の GitHub Variables または Secrets と入力名を上表と照合する。production と Repository の登録先、ワークフローへの受け渡しを確認する。CLOUDFLARE_API_TOKEN は配備専用。 |
 | PAGES_PREFLIGHT | 対象プロジェクト、Git 自動公開停止、API 権限を確認する。 |
 | PAGES_SYNC | 更新結果を管理画面で確認する。同期できなければ公開しない。 |
 
