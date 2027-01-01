@@ -1,3 +1,4 @@
+import { RecordList } from "./RecordList";
 import { useMemo, useState } from "react";
 
 
@@ -16,35 +17,35 @@ export default function AdminSearch({ ctx, credits, children }) {
     }, [credits, q, memberId]);
 
     return (
-        <>
-            <div className="admin_view__search">
-                <label className="admin_view__field">
-                    <span className="admin_view__label">検索</span>
+        <RecordList
+            title="クレジット"
+            count={filtered.length}
+            controls={
+                <>
                     <input
+                        type="search"
+                        aria-label="クレジットを検索"
                         value={q}
                         placeholder="タイトル / 役職・役名"
                         onChange={(e) => setQ(e.target.value)}
                     />
-                </label>
-
-                <label className="admin_view__field">
-                    <span className="admin_view__label">メンバー</span>
                     <select
+                        aria-label="劇団員"
                         value={memberId}
                         disabled={loading}
                         onChange={(e) => setMemberId(e.target.value)}
                     >
-                        <option value="">{loading ? "読み込み中..." : "全て"}</option>
+                        <option value="">{loading ? "読み込み中..." : "全ての劇団員"}</option>
                         {members.map((m) => (
                             <option key={m.id} value={m.id}>
                                 {m.name}
                             </option>
                         ))}
                     </select>
-                </label>
-            </div>
-
+                </>
+            }
+        >
             {children(filtered)}
-        </>
+        </RecordList>
     );
 }

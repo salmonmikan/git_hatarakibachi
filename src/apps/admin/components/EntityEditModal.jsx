@@ -1,5 +1,5 @@
 // src/admin/components/EntityEditModal.jsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 export default function EntityEditModal({
@@ -33,17 +33,16 @@ export default function EntityEditModal({
     const onClose = () => nav("..", { replace: true });
 
     // ESC/背景クリック/スクロール止め
+    const dialogRef = useRef(null);
     useEffect(() => {
-        const onKeyDown = (e) => e.key === "Escape" && onClose();
-        window.addEventListener("keydown", onKeyDown);
-
+        const dialog = dialogRef.current;
         const prev = document.body.style.overflow;
         document.body.style.overflow = "hidden";
+        dialog.showModal();
         return () => {
-            window.removeEventListener("keydown", onKeyDown);
+            dialog.close();
             document.body.style.overflow = prev;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // 編集時：defaults を土台に entity を流し込む（null/undefined は defaults に落とす）
@@ -134,27 +133,42 @@ export default function EntityEditModal({
     };
 
     return (
-        <div className="mem-modal" role="presentation" onClick={onClose} data-busy={busy} data-loading={loading}>
-            <div className="mem-modal__panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <dialog
+            ref={dialogRef}
+            className="mem-modal"
+            aria-labelledby="edit-title"
+            onCancel={(event) => {
+                event.preventDefault();
+                if (!busy) onClose();
+            }}
+            onClick={(event) => {
+                if (!busy && event.target === event.currentTarget &&
+                    event.clientX < event.currentTarget.getBoundingClientRect().left) onClose();
+            }}
+        >
+            <div className="mem-modal__panel">
                 <header className="mem-modal__header">
-                    <div>
-                        <h2 className="mem-modal__title">{isNew ? `Add ${entityName}` : `Edit ${entityName}`}</h2>
-                        <div className="mem-modal__sub">id: {id}</div>
-                    </div>
-                    <button className="mem-modal__close" onClick={onClose} disabled={busy}>Close</button>
+                    <h2 className="mem-modal__title" id="edit-title">{entityName}{isNew ? "を追加" : "を編集"}</h2>
+                    <button className="mem-modal__close" aria-label="閉じる" onClick={onClose} disabled={busy}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="1.7" />
+                        </svg>
+                    </button>
                 </header>
 
-                {loading && <div className="mem-modal__hint">Loading...</div>}
+                {loading && <div className="mem-modal__hint">読み込み中…</div>}
 
                 {(localError || error) && (
                     <div className="mem-modal__error">
-                        <div className="mem-modal__errorTitle">Error</div>
+                        <div className="mem-modal__errorTitle" role="alert">エラー</div>
                         <div className="mem-modal__errorBody">{String(localError || error)}</div>
                     </div>
                 )}
 
                 <form className="mem-form" onSubmit={onSave}>
-                    {renderFields({ form, onChange, busy, loading, isNew, extras })}
+                    <div className="mem-form__fields">
+                        {renderFields({ form, onChange, busy, loading, isNew, extras })}
+                    </div>
 
                     {renderActions ? (
                         renderActions({ busy, loading, isNew, onDelete, onClose })
@@ -166,15 +180,15 @@ export default function EntityEditModal({
                                 </button>
                             )}
                             <button className="mem-btn mem-btn--ghost" type="button" onClick={onClose} disabled={busy}>
-                                Cancel
+                                キャンセル
                             </button>
                             <button className="mem-btn mem-btn--primary" type="submit" disabled={busy || loading}>
-                                {busy ? "Saving..." : "Save"}
+                                {busy ? "保存中…" : "保存"}
                             </button>
                         </div>
                     )}
                 </form>
             </div>
-        </div>
+        </dialog>
     );
 }

@@ -1,53 +1,61 @@
 /* src/admin/pages/MemberEditModal.scss */
 
-.mem-modal {
+dialog.mem-modal {
     position: fixed;
-    inset: 0;
-    z-index: 50;
+    inset: 0 0 0 auto;
+    width: min(570px, 100%);
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: #111827;
+    background: white;
+    text-align: left;
+    font-size: 14px;
+    box-shadow: -6px 0 32px #151b2820;
 
-    display: grid;
-    place-items: center;
-    padding: 16px;
-
-    background: rgba(0, 0, 0, 0.35);
+    &::backdrop { background: #171c2938; }
+    &, * { box-sizing: border-box; }
+    button:hover:not(:disabled) { background: #f3f4f6; }
+    .mem-btn--primary:hover:not(:disabled) { background: #353945; }
+    .modal__danger {
+        margin-right: auto;
+        color: #bc2626;
+        border: none;
+        background: transparent;
+        padding: 8px;
+        cursor: pointer;
+    }
 }
 
 .mem-modal__panel {
-    width: min(560px, 90%);
-    max-height: 80vh;
-    background: #fff;
-    border: 1px solid #eee;
-    border-radius: 14px;
-    padding: 16px;
-    overflow: auto;
-    
-    &::-webkit-scrollbar {
-            display: none;
-        }
+    height: 100%;
+    display: flex;
+    flex-direction: column;
 }
 
 .mem-modal__header {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    gap: 12px;
+    align-items: center;
+    padding: 12px 20px;
+    border-bottom: 1px solid #e5e7eb;
 }
 
-.mem-modal__title {
-    margin: 0;
-}
-
-.mem-modal__sub {
-    margin-top: 4px;
-    font-size: 12px;
-    opacity: 0.65;
-}
+.mem-modal__title { margin: 0; font-size: 16px; }
 
 .mem-modal__close {
-    border: 1px solid #ddd;
-    border-radius: 10px;
-    padding: 8px 12px;
-    background: #fff;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #535d6d;
     cursor: pointer;
 }
 
@@ -64,7 +72,10 @@
 .mem-modal__error {
     margin-top: 12px;
     padding: 12px;
-    border: 1px solid #f3c;
+    max-height: 25dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    background: #fff1f1;
     border-radius: 12px;
 }
 
@@ -80,9 +91,41 @@
 
 /* form */
 .mem-form {
-    margin-top: 14px;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.mem-form__fields {
+    flex: 1;
+    overflow: auto;
+    padding: 18px 20px;
     display: grid;
-    gap: 12px;
+    align-content: start;
+    gap: 16px;
+    @media (min-width: 570px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        .mem-form__field:has(textarea, .mem-upload, [name="role"], [name="member_id"], [name="credit_title"], [name^="update_"], [name="categories"]) {
+            grid-column: 1 / -1;
+        }
+    }
+    > *, .mem-upload { min-width: 0; overflow-wrap: anywhere; }
+    input, select, textarea {
+        width: 100%;
+        min-width: 0;
+        font: inherit;
+        color: inherit;
+        background: white;
+        @media (max-width: 569px) { font-size: 16px; }
+    }
+    input[type=file]::file-selector-button {
+        border: 0;
+        padding: 7px 10px;
+        background: #f3f4f6;
+        border-radius: 5px;
+        cursor: pointer;
+    }
 }
 
 .mem-form__field {
@@ -100,7 +143,7 @@
 .mem-form__textarea,
 .mem-form__file {
     padding: 10px;
-    border-radius: 10px;
+    border-radius: 6px;
     border: 1px solid #ddd;
 }
 
@@ -157,13 +200,14 @@
     display: flex;
     gap: 10px;
     justify-content: flex-end;
-    margin-top: 4px;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid #e5e7eb;
 }
 
 /* buttons */
 .mem-btn {
     border: 1px solid #ddd;
-    border-radius: 10px;
+    border-radius: 6px;
     padding: 10px 14px;
     background: #fff;
     cursor: pointer;
@@ -175,10 +219,13 @@
 }
 
 .mem-btn--ghost {
+    border: 0;
     background: #fff;
 }
 
 .mem-btn--primary {
-    background: #fff;
+    background: #111827;
+    color: white;
+    border: 0;
     /* ここは好みで色付けてもOK */
 }

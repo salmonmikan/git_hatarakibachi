@@ -1,10 +1,46 @@
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useMemo, useCallback, useState } from "react";
+import { NavLink, Outlet } from "react-router-dom";
+import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import supabase from '@src/utils/supabase.ts'
 import BackToTop from "../../../../components/BackToTop";
 import ScrollToTop from "../../../../components/ScrollToTop";
 import LogoutButton from "../LogoutButton.jsx";
 import "../../admin_common.scss";
+import "./AdminWorkspace.scss";
+
+const navigation = [
+    ["/", "ダッシュボード", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
+    ["/update-info", "更新情報", "M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4"],
+    ["/members", "劇団員", "M3 21v-2a6 6 0 0112 0v2 M9 11a4 4 0 100-8 4 4 0 000 8 M16 4q6 3 0 7 M17 14q5 1 4 7", "劇団運営"],
+    ["/member-fees", "団員費", "M3 4h18v16H3z M8 7l4 5 4-5 M8 12h8 M8 15h8 M12 12v6"],
+    ["/credits", "クレジット", "M3 4h18v16H3z M7 9h10 M7 14h6"],
+    ["/analytics", "アクセス解析", "M3 3v18h18 M8 17v-5 M13 17V5 M18 17V9", "分析・ツール"],
+    ["/tools", "外部ツール", "M13 3h8v8 M21 3L10 14 M10 5H4v15h15v-6"],
+];
+
+function Icon({ path }) {
+    return (
+        <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+            <path d={path} />
+        </svg>
+    );
+}
+
+function Navigation({ close }) {
+    return (
+        <nav className="workspace-nav" aria-label="管理メニュー">
+            <div className="workspace-brand">
+                <span aria-hidden="true">は</span>はたらきばち
+                {close && <button type="button" aria-label="閉じる" onClick={close}><Icon path="M6 6l12 12M18 6L6 18" /></button>}
+            </div>
+            {navigation.map(([to, label, path, group]) => (
+                <div key={to}>
+                    {group && <div className="workspace-group">{group}</div>}
+                    <NavLink to={to} end={to === "/"} onClick={close}><Icon path={path} />{label}</NavLink>
+                </div>
+            ))}
+        </nav>
+    );
+}
 
 const initialLists = {
     members: { data: [], loading: true, error: null },
@@ -17,10 +53,13 @@ export default function AdminLayout() {
     // listでまとめて管理
     const [lists, setLists] = useState(initialLists);
 
-    const nav = useNavigate();
-    const { pathname } = useLocation();
-    const back = () => nav("/", { replace: true });
-    const dashboard = pathname === "/";
+    const menu = useRef(null);
+    useEffect(() => {
+        const desktop = window.matchMedia("(min-width: 901px)");
+        const closeMenu = () => menu.current?.close();
+        desktop.addEventListener("change", closeMenu);
+        return () => desktop.removeEventListener("change", closeMenu);
+    }, []);
 
     // 1,prev（今のlists）を受け取る.全体は ...prev でコピー（members/news/credits を全取得）
     // 2,そのうち key（例 "members"）だけを...prev[key] で中身（data/errorなど）を保ったままloading だけ上書き
@@ -483,17 +522,19 @@ export default function AdminLayout() {
     return (
         <div className="admin-shell" data-surface="app">
             <ScrollToTop />
-            <div className="admin-shell__actions">
-                {!dashboard && (
-                    <button className="admin-view__button" type="button" onClick={back}>
-                        back
-                    </button>
-                )}
-                {dashboard && <LogoutButton className="admin-view__button" />}
-            </div>
-            {!dashboard && `hatarakibachi Admin`}
-            {/* ここに管理画面の共通ヘッダー/サイドバーを置く */}
-            <Outlet context={ctx} />
+            <aside className="workspace-sidebar"><Navigation /></aside>
+            <dialog ref={menu} className="workspace-menu" aria-label="管理メニュー"
+                onClick={(event) => { if (event.target === event.currentTarget) menu.current.close(); }}>
+                <Navigation close={() => menu.current.close()} />
+            </dialog>
+            <header className="workspace-header">
+                <button type="button" aria-label="メニューを開く" aria-haspopup="dialog" onClick={() => menu.current.showModal()}>
+                    <Icon path="M2 6h20M2 12h20M2 18h12" />
+                </button>
+                <span>劇団はたらきばち&emsp;/&emsp;管理画面</span>
+                <LogoutButton className="workspace-logout" />
+            </header>
+            <main className="admin-content"><Outlet context={ctx} /></main>
             <BackToTop />
         </div>
     );

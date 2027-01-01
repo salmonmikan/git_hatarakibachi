@@ -1,0 +1,98 @@
+.admin-view.records {
+    padding: 0;
+    color: #111827;
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+
+    h1, h2 { margin: 0; font-weight: 700; }
+    h1 { font-size: 26px; }
+    h2 { font-size: 17px; }
+    a { text-decoration: none; color: inherit; }
+    button, input, select, .records__actions a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 40px;
+        padding: 8px 13px;
+        font: inherit;
+        border: 1px solid #dce1e8;
+        background: white;
+        color: inherit;
+        border-radius: 6px;
+        box-sizing: border-box;
+    }
+    button, select { cursor: pointer; }
+    button:disabled { opacity: .45; cursor: default; }
+    button:enabled:hover, .records__row:hover { background: #f5f6f8; }
+    .records__actions a {
+        color: white;
+        background: #111827;
+        border-color: #111827;
+        white-space: nowrap;
+        &:hover { background: #353945; }
+    }
+    .records__top, .records__actions, .records__controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        min-width: 0;
+    }
+    .records__top { justify-content: space-between; }
+    .records__panel {
+        margin-top: 22px;
+        padding: 22px;
+        border: 1px solid #e5e7eb;
+        background: white;
+        border-radius: 14px;
+        .records__top { padding-bottom: 12px; }
+    }
+    .records__controls {
+        color: #59616e;
+        input, select { width: 210px; max-width: 100%; min-width: 0; color: #111827; }
+        select { width: 170px; }
+    }
+    .records__row, .sortable-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 13px 4px;
+        border-top: 1px solid #e5e7eb;
+        touch-action: auto;
+        svg { flex: none; color: #53647c; margin-right: 4px; }
+    }
+    .sortable-row {
+        button { min-width: 38px; padding: 4px; }
+        .sortable-row__handle { touch-action: none; cursor: grab; }
+    }
+    .records__body {
+        flex: 1;
+        min-width: 0;
+        small { display: block; color: #59616e; font-size: 13px; }
+        b { font-size: 15px; }
+    }
+    .records__badge {
+        display: inline-block;
+        margin-left: 12px;
+        padding: 3px 8px;
+        border-radius: 5px;
+        background: #eef1f5;
+        font-size: 12px;
+        font-weight: 600;
+        &[data-public="true"] { background: #e3f5ef; color: #04705a; }
+    }
+    @media (max-width: 680px) {
+        h1 { font-size: 23px; }
+        h2 { font-size: 16px; }
+        .records__controls {
+            width: 100%;
+            input, select { width: 100%; font-size: 16px; }
+        }
+        .records__panel { padding: 14px; margin-top: 14px; }
+        .records__actions { gap: 6px; }
+        .records__actions a, button { padding-inline: 9px; }
+        .sortable-row { gap: 4px; }
+        .sortable-row .records__badge { display: block; width: fit-content; margin: 3px 0; }
+    }
+}

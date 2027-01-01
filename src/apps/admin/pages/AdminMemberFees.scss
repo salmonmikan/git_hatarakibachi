@@ -1,57 +1,3 @@
-// Keep the shared header changes local to this route.
-body:has(.admin-shell > .member-fees-admin) {
-    --fees-header: 56px;
-    background: linear-gradient(white var(--fees-header), #dbe4ed var(--fees-header), #f5f8fc calc(var(--fees-header) + 1px));
-}
-
-.admin-shell:has(> .member-fees-admin) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: var(--fees-header) auto;
-    column-gap: 16px;
-    align-items: center;
-    width: min(1100px, 94%);
-    max-width: none;
-    min-width: 0;
-    margin: auto;
-    padding: 0;
-    text-align: left;
-    color-scheme: light;
-    color: #172e4c;
-    font: 650 15px/1.5 "Segoe UI", "Yu Gothic UI", sans-serif;
-    font-variant-numeric: tabular-nums;
-
-    .admin-shell__actions {
-        margin: 0;
-        top: 8px;
-
-        button::before { content: "← "; }
-    }
-
-    .member-fees-month button[aria-label] {
-        font-size: 22px;
-        line-height: 1;
-        padding: 6px;
-        width: 36px;
-    }
-
-    .admin-view__button, .member-fees-month button {
-        background: white;
-        color: #234465;
-        border: 1px solid #cbd7e4;
-        border-radius: 7px;
-        padding: 7px 12px;
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 600;
-        line-height: 1.5;
-        cursor: pointer;
-
-        &:hover:not(:disabled) { background: #f1f6ff; }
-        &:disabled { cursor: default; color: #718096; }
-    }
-}
-
 .member-fees-admin {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -60,16 +6,30 @@ body:has(.admin-shell > .member-fees-admin) {
     overflow-wrap: anywhere;
     container-type: inline-size;
     grid-column: 1 / -1;
-    padding: 23px 0 30px;
+    padding: 0;
     font-size: 14px;
     font-weight: 400;
-    --color-border: #dbe4ed;
+    --color-border: #e5e7eb;
     --color-bg: white;
 
     &, * { box-sizing: border-box; }
     [data-tone="paid"], [data-status="ACTIVE"] { color: #087550; }
     [data-tone="failed"] { color: #bd2e3c; }
     [data-tone="attention"], [data-status="PENDING"] { color: #986002; }
+
+    h2 { font-size: 18px; margin: 0; }
+
+    button {
+        cursor: pointer;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        border-radius: 6px;
+        font: inherit;
+        padding: 6px;
+        &:hover:not(:disabled) { background-color: #f3f4f6; }
+        &:disabled { cursor: default; }
+    }
 
     svg {
         width: 18px;
@@ -97,6 +57,14 @@ body:has(.admin-shell > .member-fees-admin) {
 }
 
 .member-fees-month {
+    button {
+        font-weight: 600;
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--color-border);
+        &[aria-label] { font-size: 21px; line-height: 1; width: 36px; }
+    }
+
     input {
         min-width: 0;
         border: 1px solid #cbd7e4;
@@ -111,35 +79,55 @@ body:has(.admin-shell > .member-fees-admin) {
     button:disabled { opacity: 0.65; }
 }
 
-.member-fees-admin .admin-view__hint {
-    margin: -12px 0 2px;
-    color: #536883;
+.member-fees-summary, .member-fees-table-wrap {
+    padding: clamp(12px, 2.4cqi, 24px);
+    background: white;
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+
+    small { font-size: 13px; font-weight: 500; color: #59616e; }
 }
 
-.member-fees-summary {
+.member-fees-stats {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
+    margin: 18px 0;
+
+    button {
+        text-align: left;
+        font-weight: 600;
+        padding: 6px 2cqi;
+        border-radius: 0;
+        border-left: 1px solid var(--color-border);
+        &:first-child { border: 0; padding-left: 0; }
+        &[aria-pressed=true] { box-shadow: inset 0 -3px #111827; }
+    }
+
+    strong {
+        display: block;
+        font-size: clamp(20px, 3cqi, 27px);
+        line-height: 1.3;
+        margin-top: 6px;
+    }
 }
 
-.member-fees-summary > div {
+.member-fees-toolbar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    font-weight: 600;
-    gap: 4px;
-    padding: 14px 18px;
-    border: 1px solid var(--color-border);
-    border-radius: 12px;
-    background: var(--color-bg);
-}
-
-.member-fees-summary strong {
-    font-size: 27px;
-    line-height: 1.2;
-    white-space: nowrap;
-
-    small { font-size: 12px; margin-left: 5px; color: #61748b; }
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+    small { margin-left: 10px; }
+    input {
+        font: inherit;
+        color: inherit;
+        margin-left: auto;
+        min-width: 0;
+        padding: 9px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: white;
+    }
 }
 
 .member-fees-alert, .member-fees-issues {
@@ -198,16 +186,6 @@ body:has(.admin-shell > .member-fees-admin) {
     text-decoration: underline;
 }
 
-.member-fees-table-wrap {
-    background: white;
-    border: 1px solid var(--color-border);
-    border-radius: 12px;
-    overflow: hidden;
-
-    h2 { margin: 0; padding: 15px 18px; font-size: 17px; }
-    small { font-size: 13px; font-weight: 500; color: #607086; margin-left: 10px; }
-}
-
 .member-fees-contract, .member-fees-payment {
     display: flex;
     align-items: center;
@@ -228,7 +206,8 @@ body:has(.admin-shell > .member-fees-admin) {
     width: fit-content;
     border-radius: 7px;
     font-weight: 700;
-    padding: 6px 10px;
+    padding: 4px 8px;
+    font-size: 13px;
 
     &[data-tone="paid"] { background: #e4f7ef; }
     &[data-tone="failed"] { background: #ffeaec; }
@@ -245,7 +224,7 @@ body:has(.admin-shell > .member-fees-admin) {
 
 .member-fees-table th,
 .member-fees-table td {
-    padding: 13px 16px;
+    padding: 10px 4px;
     border-top: 1px solid #e6ebf1;
     text-align: left;
     vertical-align: middle;
@@ -253,51 +232,93 @@ body:has(.admin-shell > .member-fees-admin) {
 
 .member-fees-table {
     th {
-        background: #f4f7fb;
-        color: #526780;
+        color: #59616e;
         font-size: 13px;
-        padding-block: 10px;
+        font-weight: 500;
     }
 
-    th:nth-child(3) { width: 20%; }
-    th:nth-child(5) { width: 22%; }
+    th:nth-child(2) { width: 23%; }
     th:last-child { width: 166px; }
-    td:nth-child(5) { font-size: 13px; color: #54667b; }
-    th:last-child, td:last-child { text-align: center; }
-    .admin-view__button:disabled { border-color: transparent; background: transparent; }
+    td:nth-child(4) { color: #59616e; }
+    tbody tr {
+        cursor: pointer;
+        &:hover, &:focus-within { background: #f7f8fa; }
+    }
 }
 
 .member-fees-table__member { font-weight: 650; }
 
-@media (min-width: 961px) and (max-width: 1024px) {
-    .member-fees-table th, .member-fees-table td { padding-inline: 12px; }
+.member-fees-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    font-size: 12px;
+    button:last-child { min-width: 36px; min-height: 36px; color: #59616e; }
 }
 
-@media (max-width: 960px) {
-    body:has(.admin-shell > .member-fees-admin) { --fees-header: 49px; }
-    .admin-shell:has(> .member-fees-admin) { width: calc(100% - 28px); }
-    .member-fees-admin { padding: 13px 0; gap: 11px; }
-    .member-fees-heading h1 { font-size: 21px; }
-    .member-fees-admin .admin-view__hint { margin: -6px 0 0; font-size: 12px; }
+body:has(.member-fees-drawer[open]) { overflow: hidden; }
 
-    .member-fees-summary {
+.member-fees-drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(440px, 100%);
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: white;
+    color: inherit;
+    box-shadow: -6px 0 32px #151b2820;
+    overflow-wrap: anywhere;
+
+    &::backdrop { background: #171c2938; }
+
+    &__heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        position: sticky;
+        top: 0;
+        padding: 12px 20px;
+        border-bottom: 1px solid var(--color-border);
+        background: white;
+
+        h2 { font-size: 15px; }
+        button { width: 40px; height: 40px; display: grid; place-items: center; }
+    }
+
+    &__body {
+        padding: 20px;
+        h3 { font-size: 21px; margin: 0 0 18px; }
+        h4 { font-size: 14px; margin: 28px 0 5px; }
+        dl { margin: 0; }
+        dl > div {
+            display: grid;
+            grid-template-columns: 38% minmax(0, 1fr);
+            align-items: center;
+            padding: 15px 0;
+            border-bottom: 1px solid var(--color-border);
+        }
+        dd { margin: 0; justify-self: end; }
+        dt { color: #59616e; font-size: 13px; }
+        small { display: inline-block; margin-left: 4px; padding: 2px 4px; background: #f0f3f7; border-radius: 4px; }
+    }
+}
+
+@container (max-width: 725px) {
+    .member-fees-heading h1 { font-size: 23px; }
+    .member-fees-stats {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-
-        > div { padding: 10px 12px; font-size: 13px; }
-        strong { font-size: 22px; }
-        small { margin-left: 2px; }
+        gap: 10px;
+        button { font-size: 13px; }
+        button:nth-child(odd) { border: 0; padding-left: 0; }
     }
 
     .member-fees-issues { padding: 10px 11px; font-size: 13px; }
     .member-fees-issues > summary { gap: 6px; }
     .member-fees-issues li { grid-template-columns: 1fr; gap: 4px; }
-
-    .member-fees-table-wrap {
-        background: transparent;
-        border: 0;
-        h2 { padding: 2px 0 9px; font-size: 16px; }
-    }
 
     .member-fees-table,
     .member-fees-table tbody {
@@ -315,17 +336,12 @@ body:has(.admin-shell > .member-fees-admin) {
 
     .member-fees-table tr {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) fit-content(65%);
+        grid-template-columns: minmax(0, 1fr) fit-content(58%);
         align-items: center;
         gap: 7px 4px;
-        padding: 12px 14px;
+        padding: 12px 0;
         background: white;
-        border: 1px solid var(--color-border);
-        border-radius: 12px;
-    }
-
-    .member-fees-table tr + tr {
-        margin-top: 10px;
+        border-top: 1px solid var(--color-border);
     }
 
     .member-fees-table td {
@@ -338,37 +354,22 @@ body:has(.admin-shell > .member-fees-admin) {
         min-width: 0;
     }
 
-    .member-fees-table td[data-label] {
-        grid-column: 1 / -1;
-        font-size: 13px;
-
-        &::before {
-            content: attr(data-label);
-            flex: none;
-            font-size: 12px;
-            color: #61748b;
-        }
+    .member-fees-table td:first-child { font-size: 15px; }
+    .member-fees-table td:nth-child(2) { grid-area: 1 / 2; justify-self: end; }
+    .member-fees-table td:nth-child(4) {
+        grid-column: 1;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        font-size: 12px;
+        gap: 0 4px;
+        &::before { content: attr(data-label); }
     }
-
-    .member-fees-table td:first-child { font-size: 16px; }
-    .member-fees-table td:nth-child(3) { grid-area: 1 / 2; justify-self: end; }
-    .member-fees-payment { padding: 5px 8px; }
-    .member-fees-payment::before { content: attr(data-month); flex: none; font-size: 11px; font-weight: 500; }
-
-    .member-fees-table td:last-child {
-        border-top: 1px solid #e6ebf1;
-        padding-top: 8px;
-
-        button { padding: 6px 9px; }
-        button:disabled { padding: 0; }
-    }
+    .member-fees-table td:last-child { grid-area: 2 / 2 / 4 / 3; justify-self: end; }
+    .member-fees-actions button:last-child { min-width: 40px; min-height: 40px; }
 }
 
 @container (max-width: 560px) {
-    .member-fees-month { width: 100%; }
+    .member-fees-month, .member-fees-toolbar input { width: 100%; }
     .member-fees-month input { flex: 1; }
-}
-
-@container (max-width: 320px) {
-    .member-fees-summary > div { padding: 8px; font-size: 12px; }
+    .member-fees-toolbar input { font-size: 16px; }
 }
