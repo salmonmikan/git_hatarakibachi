@@ -99,6 +99,29 @@ body:has(.workspace-menu[open]) { overflow: hidden; }
     button:first-child { display: none; margin: 0 8px 0 -8px; }
     .workspace-logout { color: $muted; font-size: 13px; }
 }
+.workspace-crumbs {
+    &, > span, a { display: flex; align-items: center; gap: 10px; }
+    flex-wrap: wrap;
+    row-gap: 0;
+    font-size: 14px;
+    a {
+        color: #374151;
+        min-height: 38px;
+        text-decoration: none;
+        &:hover, &:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
+    }
+    > span > [aria-hidden] { color: #9ca3af; }
+    [aria-current] { font-weight: 600; }
+    svg, .crumb-short { display: none; }
+
+    @media (max-width: 680px) {
+        &, > span { gap: 6px; }
+        font-size: 12px;
+        > a span, a:has(.crumb-short) span:first-child { display: none; }
+        svg, .crumb-short { display: block; }
+        a { justify-content: center; min-width: 24px; }
+    }
+}
 .workspace-title { font-size: 28px; margin: 0; line-height: 1.5; }
 .workspace-dashboard {
     display: grid;

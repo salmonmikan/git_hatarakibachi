@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { Outlet } from "react-router-dom";
 import { useAdminCtx } from "../hooks/useAdminCtx";
-import { RecordList, RecordLink } from "../components/RecordList";
+import PagedRecords from "../components/PagedRecords";
+import { RecordLink } from "../components/RecordList";
 
 export default function AdminUpdateInfo() {
     const [query, setQuery] = useState("");
     const ctx = useAdminCtx();
     const { data, error, loading } = ctx.lists.updates;
 
-    if (loading) return <div className="admin-view">Loading...</div>;
+
     if (error) return <div className="admin-view">Error: {error}</div>;
 
     const search = query.trim().toLowerCase();
@@ -17,12 +18,18 @@ export default function AdminUpdateInfo() {
     );
     return (
         <>
-            <RecordList
+            {loading && <div role="status">読み込み中…</div>}
+            <PagedRecords
                 title="更新情報"
-                count={rows.length}
+                rows={rows}
+                fields={[
+                    { label: "更新日", value: (row) => row.update_date },
+                    { label: "タイトル", value: (row) => row.update_title },
+                    { label: "カテゴリ", value: (row) => String(row.categories ?? "") },
+                ]}
                 controls={<input type="search" aria-label="更新情報を検索" placeholder="検索" value={query} onChange={(e) => setQuery(e.target.value)} />}
             >
-                {rows.map((d) => {
+                {(visible) => visible.map((d) => {
                     const title = d.update_title || `update#${d.id}`;
                     const date = d.update_date || "no date";
                     const category = Array.isArray(d.categories) ? d.categories.join(", ") : d.categories;
@@ -36,7 +43,7 @@ export default function AdminUpdateInfo() {
                         </RecordLink>
                     );
                 })}
-            </RecordList>
+            </PagedRecords>
 
             <Outlet context={ctx} />
         </>
