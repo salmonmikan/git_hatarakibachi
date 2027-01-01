@@ -16,6 +16,8 @@ Squareで月額1,000円・JPYのサブスクリプションプランバリエー
 - Subscription Plan Variation ID
 - Access Token
 
+定期決済リンクでは電話番号の入力が必須です（`phone_collection: "REQUIRED"`）。`HIDDEN` ではSquareが400 INVALID_VALUEを返します。
+
 本番運用前はSquare Sandboxで同じ構成を作り、StagingへSandboxの値を設定します。
 
 ## 2. Staging Workerの設定

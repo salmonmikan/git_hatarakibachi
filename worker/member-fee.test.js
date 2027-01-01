@@ -121,7 +121,7 @@ test('registration creates a Sandbox checkout with an atomic attempt and canonic
       const body = JSON.parse(init.body)
       assert.equal(init.headers.get('square-version'), '2026-11-18')
       assert.equal(body.checkout_options.enable_coupon, false)
-      assert.equal(body.checkout_options.phone_collection, 'HIDDEN')
+      assert.equal(body.checkout_options.phone_collection, 'REQUIRED')
       assert.equal(body.checkout_options.accepted_payment_methods, undefined)
       assert.equal(body.idempotency_key, `member-fee-${token}`)
       assert.equal(body.checkout_options.subscription_plan_id, settings.square_plan_variation_id)
@@ -140,6 +140,41 @@ test('registration creates a Sandbox checkout with an atomic attempt and canonic
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { url: 'https://checkout.example.test' })
   assert.equal(upstream.mock.callCount(), 5)
+})
+
+test('pending checkout without a saved link retries the same attempt after Square rejection', async (t) => {
+  const requests = []
+  let saved = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === env.SUPABASE_URL + settingsPath) return Response.json([settings])
+    if (url.endsWith('/rpc/get_member_fee_registration')) {
+      return Response.json({ id: 1, subscription_status: 'PENDING', registration_attempt_token: token, member: { name: 'Synthetic', deleted_at: null } })
+    }
+    if (url.endsWith('/rpc/claim_member_fee_registration_attempt')) {
+      return Response.json({ result: 'pending', attempt_token: token, billing_email: 'member@example.test' })
+    }
+    if (url === 'https://connect.squareupsandbox.com/v2/online-checkout/payment-links') {
+      const body = JSON.parse(init.body)
+      requests.push(body)
+      if (requests.length === 1 || body.checkout_options.phone_collection !== 'REQUIRED') {
+        return Response.json({ errors: [{ code: 'INVALID_VALUE', field: 'checkout_options.phone_collection' }] }, { status: 400 })
+      }
+      return Response.json({ payment_link: { id: 'retry-link', order_id: 'retry-order', url: 'https://checkout.example.test' } })
+    }
+    assert.equal(init.method, 'PATCH')
+    assert.equal(JSON.parse(init.body).square_checkout_order_id, 'retry-order')
+    saved++
+    return Response.json([{ id: 1 }])
+  })
+  const start = () => worker.fetch(post(registrationPath, { action: 'start', token }), env)
+  assert.equal((await start()).status, 500)
+  assert.equal(saved, 0)
+  assert.equal((await start()).status, 200)
+  assert.equal(saved, 1)
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0].idempotency_key, `member-fee-${token}`)
+  assert.deepEqual(requests[1], requests[0])
+  assert.equal(requests[1].pre_populated_data.buyer_email, 'member@example.test')
 })
 
 test('webhook rejects invalid signatures and oversized bodies without upstream access', async (t) => {
