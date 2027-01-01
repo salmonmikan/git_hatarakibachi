@@ -238,7 +238,7 @@ export const onRequestPost = async ({ request, env }: FunctionContext<MemberFeeE
         },
         checkout_options: {
           enable_coupon: false,
-          phone_collection: "HIDDEN",
+          phone_collection: "REQUIRED",
           subscription_plan_id: settings.square_plan_variation_id,
           redirect_url: `${origin}/member-fee/complete`,
         },
