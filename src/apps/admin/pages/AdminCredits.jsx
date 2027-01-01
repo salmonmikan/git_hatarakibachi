@@ -1,7 +1,7 @@
 // src/admin/pages/AdminCredits.jsx
-import { Link, Outlet } from "react-router-dom";
+import { Outlet } from "react-router-dom";
 import { useAdminCtx } from "../hooks/useAdminCtx";
-import "./admin_view.scss";
+import { RecordLink } from "../components/RecordList";
 import AdminSearch from "../components/AdminSearch";
 // import CreditFilter from "../components/CreditFilter.jsx";
 
@@ -13,32 +13,25 @@ export default function AdminCredits() {
     if (creditsError) return <div className="admin-view">Error: {creditsError}</div>;
 
     return (
-        <div className="admin-view">
-            <h1 className="admin-view__title">Manage Credits</h1>
-            <Link to="new" className="admin-view__link" data-visual="button">
-                追加
-            </Link>
-
+        <>
             <AdminSearch
                 ctx={ctx}
                 credits={credits}>
-                {(filtered) => (
-                    <div className="admin-view__list">
-                        {filtered.map((c) => (
-                            <Link
-                                key={c.id}
-                                to={String(c.id)} // to CreditEditModal.jsx
-                                className="admin-view__link"
-                            >
-                                <div className="admin-view__name">{`${c.credit_title}/${c.member.name}`}</div>
-                            </Link>
-                        ))}
-                    </div>
-                )}
+                {(filtered) => filtered.map((c) => (
+                    <RecordLink
+                        key={c.id}
+                        id={c.id} // to CreditEditModal.jsx
+                    >
+                        <span className="records__body">
+                            <small>{[c.credit_date, c.credit_role].filter(Boolean).join("　")}</small>
+                            <b>{c.credit_title}</b>&emsp;{c.member?.name}
+                        </span>
+                    </RecordLink>
+                ))}
             </AdminSearch>
 
             {/* ここにモーダル（members/:id）が重なる */}
             <Outlet context={ctx} />
-        </div>
+        </>
     );
 }

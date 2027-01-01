@@ -1,12 +1,9 @@
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
-// import supabase from '@src/utils/supabase.ts'
-import { fetchRecentNews, fetchRecentPerformances, fetchUpdateInfo } from "../components/DashBoardApi.js";
+import supabase from "@src/utils/supabase.ts";
+import { fetchRecentNews, fetchRecentPerformances } from "../components/DashBoardApi.js";
 // import '@src/index.scss'
 import { useAdminCtx } from "../hooks/useAdminCtx";
-import MetricGrid from "../components/MetricGrid.jsx";
-import Panel, { PanelSection } from "../components/Panel";
-import ListShell from "../components/ListShell.jsx";
 import { buildSanityStudioEditUrl, getAdminSanityDataset } from "../components/sanityStudioLink.js";
 
 const STATUS_LABEL = {
@@ -23,7 +20,13 @@ export default function DashBoard() {
     const [recent, setRecent] = useState([]);
     const [stageInfo, setStageInfo] = useState([]);
     const [error, setError] = useState(null);
-    const [UpdateInfo, setUpdateInfo] = useState([]);
+    const [failedCount, setFailedCount] = useState(null);
+    const today = new Date();
+    const month = today.toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" }).slice(0, 7);
+    const visibleMembers = members.filter((member) => Number(member.state_flag) === 1).length;
+    const updates = [...lists.updates.data]
+        .sort((a, b) => String(b.update_date).localeCompare(String(a.update_date)))
+        .slice(0, 3);
     const studioDataset = getAdminSanityDataset();
 
     // infoのトグル用
@@ -34,256 +37,111 @@ export default function DashBoard() {
 
     useEffect(() => {
         let alive = true;
+        async function loadFailures() {
+            const result = await supabase
+                .from("member_fee_payments")
+                .select("member_id", { count: "exact", head: true })
+                .eq("target_month", `${month}-01`)
+                .eq("status", "FAILED");
+            if (alive) setFailedCount(result.error ? null : result.count);
+        }
+        loadFailures().catch(() => { if (alive) setFailedCount(null); });
+        return () => { alive = false; };
+    }, [month]);
 
-        const run = async () => {
-            setLoading(true);
-            setError(null);
-
-            const [r1, r2, r3] = await Promise.all([
-                fetchRecentNews(),
-                fetchRecentPerformances(),
-                fetchUpdateInfo(),
-            ]);
-
-            // 1) status一覧を取って集計（最小構成のためクライアント集計）
-            if (r1.error) {
-                if (!alive) return;
-                setError(r1.error);
-                setLoading(false);
-                return;
-            }
-            setRecent(r1.data ?? []);
-
-            // 2) 最新5件
-            // set処理
-            if (r2.error) {
-                setError(r2.error);
-                setLoading(false);
-                return;
-            }
-            setStageInfo(r2.data ?? []);
-
-            // 3) Update諠・ｱ
-            if (r3.error) {
-                setError(r3.error);
-                setLoading(false);
-                return;
-            }
-            setUpdateInfo(r3.data ?? []);
-
-            // 4) Update情報
-
-            // 処理終了
+    useEffect(() => {
+        let alive = true;
+        Promise.allSettled([fetchRecentNews(), fetchRecentPerformances()]).then(([news, performances]) => {
+            if (!alive) return;
+            setRecent(news.value?.data ?? []);
+            setStageInfo(performances.value?.data ?? []);
+            if (!news.value?.ok || !performances.value?.ok) setError("公演・ニュースの一部を取得できませんでした。");
             setLoading(false);
-        };
-
-        run();
-
-        return () => {
-            alive = false;
-        };
+        });
+        return () => { alive = false; };
     }, []);
 
-    const memberItems = [
-        {
-            key: "total-members",
-            to: "members",
-            label: "所属人数",
-            value: members?.length ?? 0,
-            loading: membersLoading,
-        },
-        {
-            key: "total-credits",
-            to: "credits",
-            label: "活動歴登録数",
-            value: credits?.length ?? 0,
-            loading: creditsLoading,
-        },
-        {
-            key: "total-updates",
-            to: "update-info",
-            label: "更新情報登録数",
-            value: lists.updates.data?.length ?? 0,
-            loading: lists.updates.loading,
-        },
-    ];
-
-    const truncateText = (s, max = 40) =>
-        (s?.length ?? 0) > max ? s.slice(0, max) + "…" : s;
-
+    function studioRow(item, type) {
+        const news = type === "news";
+        const date = news ? item.publishedAt : item.performanceDate;
+        return (
+            <a key={item.id} className="workspace-row" target="_blank" rel="noopener noreferrer"
+                href={buildSanityStudioEditUrl(item.id, type, studioDataset)}>
+                <div>
+                    <time>{date?.slice(0, 10).replaceAll("-", ".")}&emsp;{news ? "ニュース" : "公演"}</time>
+                    <strong>{item.title}</strong>
+                </div>
+                {news && item.status && <span className="workspace-tag" data-public={item.status === "published"}>
+                    {STATUS_LABEL[item.status] ?? item.status}
+                </span>}
+            </a>
+        );
+    }
 
     return (
-        <div className="adm-dash" data-layout="stack" style={undefined}>
-            <header className="adm-dash__head">
-                <h1 className="adm-dash__title">hatarakibachi Dashboard</h1>
-                <p className="adm-dash__lead">
-                    {`管理画面ダッシュボード`}
-                </p>
-            </header>
-
-            {error && (
-                <div className="adm-alert" data-tone="danger" role="alert">
-                    <div className="adm-alert__label">Error</div>
-                    <div className="adm-alert__msg">{error}</div>
-                    <div className="adm-alert__note">※RLS/権限/テーブル名の確認が必要です</div>
-                </div>
-            )}
-
-            <Panel
-                kind="recent-news"
-                title="Database Index"
-                meta={`各指標から編集画面へ遷移できます \n ※webサイトへ即時反映されます。`}
-            >
-                <PanelSection title="劇団員管理">
-                    <MetricGrid items={memberItems} />
-                    <Link to="member-fees" className="adm-card" data-surface="paper" data-kind="metric" style={{ marginTop: 10 }}>
-                        <div className="adm-card__label" data-color="black">団員費管理</div>
-                    </Link>
-                </PanelSection>
-
-                {/* <PanelSection title="News登録情報管理">
-                    <MetricGrid items={newsItems} />
-                </PanelSection> */}
-            </Panel>
-
-            <div className="adm-dash__column-group">
-                <Panel
-                    kind="WEB"
-                    title="Website URLs"
-                    meta="公開サイト・検証サイトの確認はこちら"
-                >
-                    <div className="adm-cards" data-layout="grid" data-cols="auto-fit">
-                        <Link
-                            to="https://hatarakibachi.com"
-                            className="adm-card"
-                            data-surface="paper"
-                            data-kind="metric"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <div className="adm-card__label" data-color="black">
-                                {`本番 (Prod)`}
-                            </div>
-                        </Link>
-                        <Link
-                            to="https://staging.hatarakibachi.com"
-                            className="adm-card"
-                            data-surface="paper"
-                            data-kind="metric"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <div className="adm-card__label" data-color="black">
-                                {`検証 (Staging)`}
-                            </div>
-                        </Link>
-                    </div>
-                </Panel>
-
-                <Panel
-                    kind="CMS"
-                    title="Sanity Studio"
-                    meta="webサイト管理（公演情報等）はこちら"
-                >
-                    <div className="adm-cards" data-layout="grid" data-cols="auto-fit">
-                        <Link
-                            to="https://hatarakibachi.sanity.studio/production"
-                            className="adm-card"
-                            data-surface="paper"
-                            data-kind="metric"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <div className="adm-card__label" data-color="black">
-                                {`本番 (Prod)`}
-                            </div>
-                        </Link>
-                        <Link
-                            to="https://hatarakibachi.sanity.studio/staging"
-                            className="adm-card"
-                            data-surface="paper"
-                            data-kind="metric"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <div className="adm-card__label" data-color="black">
-                                {`検証 (Staging)`}
-                            </div>
-                        </Link>
-                    </div>
-                </Panel>
-
-                <Panel
-                    kind="stage-info"
-                    title="Stage Info"
-                    meta="latest 5"
-                >
-                    <ListShell loading={loading} hasItems={stageInfo?.length > 0}>
-                        {stageInfo.map((item) => (
-                            <a
-                                key={item.id}
-                                className="adm-item adm-item--link"
-                                data-surface="soft"
-                                href={buildSanityStudioEditUrl(item.id, "performance", studioDataset)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >
-                                <div className="adm-item__title">{item.title}</div>
-                                <div className="adm-item__meta" data-tone="muted">
-                                    {item.performanceDate ?? "-"} / {item.slug ?? "-"}
-                                </div>
-                            </a>
-                        ))}
-                    </ListShell>
-                </Panel>
-
-                <Panel
-                    kind="recent-news"
-                    title="Recent News"
-                    meta="latest 5"
-                >
-                    <ListShell loading={loading} hasItems={recent?.length > 0}>
-                        {recent.map((n) => (
-                            <a
-                                key={n.id}
-                                className="adm-item adm-item--link"
-                                data-surface="soft"
-                                data-status={String(n.status)}
-                                href={buildSanityStudioEditUrl(n.id, "news", studioDataset)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >
-                                <div className="adm-item__title">{n.title}</div>
-                                <div className="adm-item__meta" data-tone="muted">
-                                    {STATUS_LABEL[n.status] ?? `status=${n.status}`} / {n.publishedAt ?? "-"}
-                                </div>
-                            </a>
-                        ))}
-                    </ListShell>
-                </Panel>
+        <div className="workspace-dashboard">
+            <div className="workspace-between">
+                <h1 className="workspace-title">ダッシュボード</h1>
+                <time>{today.toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "full" })}</time>
             </div>
 
-            <Panel
-                // kind="recent-news"
-                title="Update Info"
-                meta="latest 10"
-                headRight={
-                    <Link to="update-info" className="admin-view__link" data-visual="button" style={{ margin: 0 }}>
-                        管理
-                    </Link>
-                }
-            >
-                <PanelSection title="">
-                    <ul className="adm-update">
-                        {UpdateInfo?.map((m) => {
+            <div className="workspace-grid">
+                <section>
+                    <div className="workspace-between">
+                        <h2>劇団運営</h2>
+                        <Link to="members">劇団員一覧&emsp;→</Link>
+                    </div>
+                    <p>{membersLoading ? "読み込み中…" : lists.members.error ? "劇団員を取得できませんでした" : (
+                        <>劇団員 {members.length}人&emsp;<small>公開中 {visibleMembers}人 ・ 非公開 {members.length - visibleMembers}人</small></>
+                    )}</p>
+                    <div className="workspace-row">
+                        <div><strong>団員費</strong>
+                            {failedCount > 0 && <Link className="workspace-tag failed" to="member-fees?filter=failed">今月の決済失敗 {failedCount}件</Link>}
+                        </div>
+                        <Link to="member-fees" aria-label="団員費一覧">一覧&emsp;→</Link>
+                    </div>
+                    <div className="workspace-row">
+                        <div><strong>クレジット</strong>&emsp;{creditsLoading ? "…" : lists.credits.error ? "取得失敗" : `${credits.length}件`}</div>
+                        <Link to="credits" aria-label="クレジット一覧">一覧&emsp;→</Link>
+                    </div>
+                </section>
+                <section>
+                    <div className="workspace-between">
+                        <h2>公演・ニュース</h2>
+                        <a href={`https://hatarakibachi.sanity.studio/${studioDataset}`} target="_blank" rel="noopener noreferrer">Studio ↗</a>
+                    </div>
+                    {loading && <p>読み込み中…</p>}
+                    {error && <p role="alert">{error}</p>}
+                    {!loading && !error && !stageInfo.length && !recent.length && <p>公演・ニュースはありません。</p>}
+                    {stageInfo[0] && studioRow(stageInfo[0], "performance")}
+                    {recent[0] && studioRow(recent[0], "news")}
+                    {(stageInfo.length > 1 || recent.length > 1) && (
+                        <details>
+                            <summary>さらに表示</summary>
+                            {stageInfo.slice(1).map((item) => studioRow(item, "performance"))}
+                            {recent.slice(1).map((item) => studioRow(item, "news"))}
+                        </details>
+                    )}
+                </section>
+            </div>
+
+            <section>
+                <div className="workspace-between">
+                    <h2>最近の更新情報</h2>
+                    <Link to="update-info">すべて見る&emsp;→</Link>
+                </div>
+                {lists.updates.loading ? <p>読み込み中…</p> : lists.updates.error ? <p role="alert">更新情報を取得できませんでした。</p> :
+                    !updates.length ? <p>更新情報はありません。</p> : (
+                    <ul className="workspace-update">
+                        {updates.map((m) => {
                             const hasDesc = !!m.update_description?.trim();
                             const isOpen = openId === m.id;
 
                             return (
-                                <li key={m.id} className={`adm-update__item ${isOpen ? "is-open" : ""}`}>
-                                    <div className="adm-update__meta">
-                                        <span className="adm-update__date">{m.update_date}</span>
-                                        <span className="adm-update__category">
+                                <li key={m.id} className={`workspace-update__item ${isOpen ? "is-open" : ""}`}>
+                                    <div className="workspace-update__meta">
+                                        <span className="workspace-update__date">{m.update_date}</span>
+                                        <span className="workspace-update__category">
                                             {(m.categories ?? []).join(" / ")}
                                         </span>
                                     </div>
@@ -292,22 +150,21 @@ export default function DashBoard() {
                                     {hasDesc ? (
                                         <button
                                             type="button"
-                                            className="adm-update__title"
+                                            className="workspace-update__title"
                                             onClick={() => toggle(m.id)}
                                             aria-expanded={isOpen}
                                         >
-                                            {truncateText(m.update_title, 25)}
-                                            <span className="adm-update__more"> 詳細...</span>
+                                            {m.update_title}
                                         </button>
                                     ) : (
-                                        <span className="adm-update__title">
-                                            {truncateText(m.update_title, 25)}
+                                        <span className="workspace-update__title">
+                                            {m.update_title}
                                         </span>
                                     )}
 
                                     {/* 詳細：ある時だけ、開いてる時だけ */}
                                     {hasDesc && isOpen && (
-                                        <div className="adm-update__desc">
+                                        <div className="workspace-update__desc">
                                             {m.update_description}
                                         </div>
                                     )}
@@ -315,48 +172,15 @@ export default function DashBoard() {
                             );
                         })}
                     </ul>
-                </PanelSection>
-            </Panel>
+                )}
+            </section>
 
-            <div className="adm-dash__column-group">
-                <Panel
-                    kind="Future Releases"
-                    title="Future Releases"
-                    meta="対応予定機能"
-                >
-                    <div className="adm-cards" data-layout="grid" data-cols="auto-fit">
-                        <Link
-                            to="https://github.com/salmonmikan/git_hatarakibachi/issues"
-                            className="adm-card"
-                            data-surface="paper"
-                            data-kind="metric"
-                        >
-                            <div className="adm-card__label" data-color="black">
-                                {`GitHub Issues`}
-                            </div>
-                        </Link>
-                    </div>
-                </Panel>
-
-                <Panel
-                    kind="analytics"
-                    title="Analytics"
-                    meta="サイトアナリティクス"
-                >
-                    <div className="adm-cards" data-layout="grid" data-cols="auto-fit">
-                        <Link
-                            to="analytics"
-                            className="adm-card"
-                            data-surface="paper"
-                            data-kind="metric"
-                        >
-                            <div className="adm-card__label" data-color="black">
-                                {`Google Analytics(GA4)`}
-                            </div>
-                        </Link>
-                    </div>
-                </Panel>
-            </div>
+            <section className="workspace-between workspace-sites">
+                <h2>サイトを確認</h2>
+                <a href="https://hatarakibachi.com" target="_blank" rel="noopener noreferrer">本番サイト ↗</a>
+                <a href="https://staging.hatarakibachi.com" target="_blank" rel="noopener noreferrer">検証サイト ↗</a>
+                <Link to="tools">外部ツール一覧&emsp;→</Link>
+            </section>
         </div>
     );
 }

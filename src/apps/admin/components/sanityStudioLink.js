@@ -1,4 +1,4 @@
-const STAGING_HOSTS = new Set(["localhost", "127.0.0.1", "staging.hatarakibachi.com"]);
+const STAGING_HOSTS = new Set(["localhost", "127.0.0.1", "staging.hatarakibachi.com", "admin-staging.hatarakibachi.com"]);
 
 export function getAdminSanityDataset(hostname = window.location.hostname) {
     return STAGING_HOSTS.has(hostname) ? "staging" : "production";

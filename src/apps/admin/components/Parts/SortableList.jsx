@@ -28,6 +28,7 @@ export function SortableList({
     getId = (item) => item.id,
     renderItem,
     onReorder,
+    disabled = false,
     activationDistance = 6,
     className,
     style,
@@ -41,7 +42,7 @@ export function SortableList({
     const ids = React.useMemo(() => items.map((it) => String(getId(it))), [items, getId]);
 
     const handleDragEnd = async ({ active, over }) => {
-        console.log("active:", active?.id, "over:", over?.id);
+        if (disabled) return;
         if (!over || active.id === over.id) return;
 
         const activeId = String(active.id);
@@ -66,9 +67,20 @@ export function SortableList({
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={ids} strategy={verticalListSortingStrategy}>
                 <div className={className} style={style}>
-                    {items.map((item) => (
-                        <SortableRow key={String(getId(item))} id={String(getId(item))}>
+                    {items.map((item, index) => (
+                        <SortableRow key={ids[index]} id={ids[index]} disabled={disabled}>
                             {renderItem(item)}
+                            {[-1, 1].map((step) => (
+                                <button
+                                    key={step}
+                                    type="button"
+                                    disabled={disabled || index + step < 0 || index + step >= items.length}
+                                    aria-label={`${item.name}を${step < 0 ? "上" : "下"}へ移動`}
+                                    onClick={() => handleDragEnd({ active: { id: ids[index] }, over: { id: ids[index + step] } })}
+                                >
+                                    {step < 0 ? "↑" : "↓"}
+                                </button>
+                            ))}
                         </SortableRow>
                     ))}
                 </div>
@@ -77,7 +89,7 @@ export function SortableList({
     );
 }
 
-function SortableRow({ id, children }) {
+function SortableRow({ id, children, disabled }) {
     const {
         setNodeRef,
         setActivatorNodeRef,
@@ -86,12 +98,11 @@ function SortableRow({ id, children }) {
         transform,
         transition,
         isDragging,
-    } = useSortable({ id });
+    } = useSortable({ id, disabled });
 
     return (
         <div
             ref={setNodeRef}
-            {...attributes}
             className="sortable-row"
             data-dragging={isDragging ? "true" : "false"}
             style={{
@@ -103,10 +114,12 @@ function SortableRow({ id, children }) {
             <button
                 type="button"
                 ref={setActivatorNodeRef}
+                {...attributes}
                 {...listeners}
+                disabled={disabled}
                 onClick={(e) => e.preventDefault()}
                 className="sortable-row__handle"
-                aria-label="drag"
+                aria-label="ドラッグで並べ替え"
             >
                 ≡
             </button>

@@ -27,7 +27,7 @@ export default function UpdateInfoEditModal() {
     return (
         <EntityEditModal
             list={lists.updates}
-            entityName="Update Info"
+            entityName="更新情報"
             defaults={DEFAULTS}
             coerce={COERCE}
             renderFields={({ form, onChange, busy, loading }) => (

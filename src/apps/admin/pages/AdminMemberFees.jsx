@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import supabase from "@src/utils/supabase.ts";
 import "./admin_view.scss";
 import "./AdminMemberFees.scss";
@@ -43,7 +44,23 @@ function shiftMonth(month, step) {
     return date.toISOString().slice(0, 10);
 }
 
-function PaymentBadge({ payment, monthLabel }) {
+function formatMonth(month) {
+    return `${month.slice(0, 4)}年${Number(month.slice(5, 7))}月`;
+}
+
+function memberName(row) {
+    return row.member.deleted_at ? `${row.member.name}（退団済み）` : row.member.name;
+}
+
+function Contract({ row }) {
+    return (
+        <span className="member-fees-contract" data-status={row.subscription_status}>
+            {SUBSCRIPTION_STATUS_LABELS[row.subscription_status] ?? row.subscription_status}
+        </span>
+    );
+}
+
+function PaymentBadge({ payment }) {
     let tone = "attention";
     let path = "M12 7v6m0 4v.1";
     if (!payment) {
@@ -57,7 +74,7 @@ function PaymentBadge({ payment, monthLabel }) {
     }
 
     return (
-        <span className="member-fees-payment" data-tone={tone} data-month={monthLabel}>
+        <span className="member-fees-payment" data-tone={tone}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" />
                 <path d={path} />
@@ -185,7 +202,29 @@ export default function AdminMemberFees() {
     const currentMonth = useMemo(() => getCurrentMonth(), []);
     const [selectedMonth, setSelectedMonth] = useState(currentMonth);
     const isCurrentMonth = selectedMonth === currentMonth;
-    const monthLabel = isCurrentMonth ? "今月" : `${Number(selectedMonth.slice(5, 7))}月`;
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [query, setQuery] = useState("");
+    const [detail, setDetail] = useState(null);
+    const drawer = useRef(null);
+
+    function setFilter(key) {
+        const params = new URLSearchParams(searchParams);
+        if (key) params.set("filter", key);
+        else params.delete("filter");
+        setSearchParams(params, { replace: true });
+        setQuery("");
+    }
+
+    function changeMonth(month) {
+        setSelectedMonth(month);
+        setFilter("");
+    }
+
+    function openDetails(row) {
+        setDetail(row);
+        drawer.current.showModal();
+        drawer.current.scrollTop = 0;
+    }
 
     useEffect(() => {
         let alive = true;
@@ -259,13 +298,29 @@ export default function AdminMemberFees() {
         return map;
     }, [payments]);
 
-    const summary = useMemo(() => {
-        const active = billingRows.filter((row) => row.subscription_status === "ACTIVE").length;
-        const paid = billingRows.filter((row) => paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`)?.isPaid).length;
-        const failed = billingRows.filter((row) => paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`)?.hasFailed).length;
-        const waiting = billingRows.filter((row) => !isRegistered(row)).length;
-        return { active, paid, failed, waiting };
-    }, [billingRows, selectedMonth, paymentSummaryByMemberAndMonth]);
+    const entries = useMemo(() => billingRows.map((row) => ({
+        row,
+        payment: paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`),
+    })), [billingRows, paymentSummaryByMemberAndMonth, selectedMonth]);
+
+    const total = entries.reduce((sum, entry) => sum + (entry.payment?.collectedAmount ?? 0), 0);
+    const filters = [
+        { key: "paid", label: "入金済", tone: "paid", rows: entries.filter(({ payment }) => payment?.isPaid) },
+        { key: "failed", label: "決済失敗", tone: "failed", rows: entries.filter(({ payment }) => payment?.hasFailed) },
+        { key: "pending", label: "登録待ち（現在）", tone: "attention", rows: entries.filter(({ row }) => row.subscription_status === "PENDING") },
+    ];
+    const filter = filters.find(({ key }) => key === searchParams.get("filter"));
+    const searchText = query.replace(/\s/g, "");
+    const visible = (filter?.rows ?? entries).filter(({ row }) => memberName(row).replace(/\s/g, "").includes(searchText));
+
+    const history = useMemo(() => {
+        if (!detail) return [];
+        const months = new Set([selectedMonth, currentMonth, shiftMonth(currentMonth, -1), shiftMonth(currentMonth, -2)]);
+        for (const payment of payments) {
+            if (payment.member_id === detail.member_id && payment.target_month <= currentMonth) months.add(payment.target_month);
+        }
+        return [...months].sort().reverse();
+    }, [currentMonth, selectedMonth, detail, payments]);
 
     const copyRegistrationLink = async (row) => {
         const link = `${getPublicSiteOrigin()}/member-fee/register#token=${row.registration_token}`;
@@ -283,39 +338,44 @@ export default function AdminMemberFees() {
     return (
         <div className="admin-view member-fees-admin">
             <div className="member-fees-heading">
-                <h1 className="admin-view__title">Manage Member Fees</h1>
+                <h1 className="admin-view__title">団員費</h1>
                 <div className="member-fees-month" role="group" aria-label="入金対象月">
                     <button type="button" aria-label="前月" disabled={selectedMonth === "0001-01-01"}
-                        onClick={() => setSelectedMonth(shiftMonth(selectedMonth, -1))}>‹</button>
+                        onClick={() => changeMonth(shiftMonth(selectedMonth, -1))}>‹</button>
                     <input type="month" aria-label="対象年月" min="0001-01" max={currentMonth.slice(0, 7)}
                         value={selectedMonth.slice(0, 7)}
                         onChange={({ target }) => {
                             const month = `${target.value}-01`;
                             if (/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(target.value) && month >= "0001-01-01" && month <= currentMonth) {
-                                setSelectedMonth(month);
+                                changeMonth(month);
                             }
                         }} />
                     <button type="button" aria-label="翌月" disabled={isCurrentMonth}
-                        onClick={() => setSelectedMonth(shiftMonth(selectedMonth, 1))}>›</button>
-                    <button type="button" disabled={isCurrentMonth} onClick={() => setSelectedMonth(currentMonth)}>今月</button>
+                        onClick={() => changeMonth(shiftMonth(selectedMonth, 1))}>›</button>
+                    <button type="button" disabled={isCurrentMonth} onClick={() => changeMonth(currentMonth)}>今月</button>
                 </div>
             </div>
-            <p className="admin-view__hint" aria-live="polite">
-                {selectedMonth.slice(0, 4)}年{Number(selectedMonth.slice(5, 7))}月分の入金状況です。契約・登録は現在の状態、最終入金は全期間の記録です。
-            </p>
-
             {error && (
                 <div className="member-fees-alert" role="alert">
                     Error: {error}
                 </div>
             )}
 
-            <div className="member-fees-summary" aria-label="団員費サマリー">
-                <div>有効な定期決済<strong>{summary.active}<small>人</small></strong></div>
-                <div>登録待ち<strong data-tone="attention">{summary.waiting}<small>人</small></strong></div>
-                <div>{monthLabel}入金済<strong data-tone="paid">{summary.paid}<small>人</small></strong></div>
-                <div>{monthLabel}決済失敗<strong data-tone="failed">{summary.failed}<small>人</small></strong></div>
-            </div>
+            <section className="member-fees-summary">
+                <h2 aria-live="polite">{formatMonth(selectedMonth)}分の入金</h2>
+                <div className="member-fees-stats">
+                    <button type="button" onClick={() => setFilter("")} title="団員全員を表示">
+                        入金合計<strong>¥{total.toLocaleString("ja-JP")}</strong>
+                    </button>
+                    {filters.map(({ key, label, tone, rows }) => (
+                        <button type="button" key={key} aria-pressed={filter?.key === key}
+                            onClick={() => setFilter(filter?.key === key ? "" : key)}>
+                            {label}<strong data-tone={tone}>{rows.length} 人</strong>
+                        </button>
+                    ))}
+                </div>
+                <small>人数を押すと一覧を絞り込めます。契約は現在、最終入金は全期間の情報です。</small>
+            </section>
 
             {webhookIssues.length > 0 && (
                 <details className="member-fees-issues">
@@ -347,61 +407,88 @@ export default function AdminMemberFees() {
             )}
 
             <div className="member-fees-table-wrap">
-                <h2>団員別の入金状況<small>{billingRows.length}人</small></h2>
+                <div className="member-fees-toolbar">
+                    <h2 aria-live="polite">{filter?.label ?? "団員一覧"}<small>{visible.length}人</small></h2>
+                    {(filter || query) && <button type="button" onClick={() => setFilter("")}>絞り込み解除</button>}
+                    <input type="search" value={query} placeholder="団員名で検索" aria-label="団員名で検索"
+                        onChange={(event) => setQuery(event.target.value)} />
+                </div>
                 <table className="member-fees-table">
                     <thead>
                         <tr>
                             <th>団員</th>
-                            <th>定期決済の契約</th>
-                            <th>{monthLabel}の入金</th>
+                            <th>{formatMonth(selectedMonth)}分</th>
+                            <th>現在の契約</th>
                             <th>最終入金</th>
-                            <th>決済メール</th>
-                            <th>登録</th>
+                            <th aria-label="操作" />
                         </tr>
                     </thead>
                     <tbody>
-                        {billingRows.map((row) => {
-                            const paymentSummary = paymentSummaryByMemberAndMonth.get(`${row.member_id}:${selectedMonth}`);
-                            const lastPayment = lastPaymentByMember.get(row.member_id);
-                            const subscriptionLabel = SUBSCRIPTION_STATUS_LABELS[row.subscription_status] ?? row.subscription_status;
+                        {visible.map(({ row, payment }) => {
                             const registered = isRegistered(row);
                             const deactivated = row.subscription_status === "DEACTIVATED";
-                            const memberName = row.member.deleted_at
-                                ? `${row.member.name}（退団済み）`
-                                : row.member.name;
-
                             return (
-                                <tr key={row.id}>
-                                    <td className="member-fees-table__member">{memberName}</td>
-                                    <td data-label="定期決済の契約">
-                                        <span className="member-fees-contract" data-status={row.subscription_status}>{subscriptionLabel}</span>
-                                    </td>
-                                    <td><PaymentBadge payment={paymentSummary} monthLabel={monthLabel} /></td>
-                                    <td data-label="最終入金">{formatDate(lastPayment?.paid_at)}</td>
-                                    <td data-label="決済メール">{row.billing_email || "—"}</td>
-                                    <td data-label="登録">
-                                        <button
-                                            className="admin-view__button"
-                                            type="button"
-                                            onClick={() => copyRegistrationLink(row)}
-                                            disabled={registered}
-                                            title={deactivated
-                                                ? "Square側で既存Subscriptionを再開してください"
-                                                : registered ? "すでにSquareへ登録済みです" : "団員専用の登録URLをコピー"}
-                                        >
-                                            {deactivated
-                                                ? "要再開"
-                                                : registered
-                                                    ? "登録済み"
-                                                    : copiedMemberId === row.member_id ? "コピー済み" : "登録リンクをコピー"}
-                                        </button>
+                                <tr key={row.id} onClick={() => openDetails(row)}>
+                                    <td className="member-fees-table__member">{memberName(row)}</td>
+                                    <td><PaymentBadge payment={payment} /></td>
+                                    <td><Contract row={row} /></td>
+                                    <td data-label="最終入金">{formatDate(lastPaymentByMember.get(row.member_id)?.paid_at)}</td>
+                                    <td>
+                                        <div className="member-fees-actions">
+                                            {deactivated ? (
+                                                <span title="Square側で既存Subscriptionを再開してください">要再開</span>
+                                            ) : !registered && (
+                                                <button type="button" onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    copyRegistrationLink(row);
+                                                }}>
+                                                    {copiedMemberId === row.member_id ? "コピー済み" : "登録リンクをコピー"}
+                                                </button>
+                                            )}
+                                            <button type="button" aria-label={`${memberName(row)}の詳細`}>
+                                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             );
                         })}
                     </tbody>
                 </table>
+                {!visible.length && <p>該当する団員はいません。</p>}
             </div>
+
+            <dialog className="member-fees-drawer" ref={drawer} aria-labelledby="fee-detail-title"
+                onClose={() => setDetail(null)}
+                onClick={(event) => {
+                    if (event.clientX < event.currentTarget.getBoundingClientRect().left) drawer.current.close();
+                }}>
+                <div className="member-fees-drawer__heading">
+                    <h2 id="fee-detail-title">団員費の詳細</h2>
+                    <button type="button" aria-label="閉じる" onClick={() => drawer.current.close()}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                    </button>
+                </div>
+                {detail && (
+                    <div className="member-fees-drawer__body">
+                        <h3>{memberName(detail)}</h3>
+                        <dl>
+                            <div><dt>現在の契約</dt><dd><Contract row={detail} /></dd></div>
+                            <div><dt>決済メール</dt><dd>{detail.billing_email || "—"}</dd></div>
+                            <div><dt>最終入金</dt><dd>{formatDate(lastPaymentByMember.get(detail.member_id)?.paid_at)}</dd></div>
+                        </dl>
+                        <h4>入金履歴</h4>
+                        <dl>
+                            {history.map((month) => (
+                                <div key={month}>
+                                    <dt>{formatMonth(month)}{month === selectedMonth && <small>表示月</small>}</dt>
+                                    <dd><PaymentBadge payment={paymentSummaryByMemberAndMonth.get(`${detail.member_id}:${month}`)} /></dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </div>
+                )}
+            </dialog>
         </div>
     );
 }

@@ -3,7 +3,7 @@ import { Link, Outlet } from "react-router-dom";
 import { useEffect, useState, useCallback } from "react";
 import { useAdminCtx } from "../hooks/useAdminCtx";
 import { SortableList } from "../components/Parts/SortableList.jsx";
-import "./admin_view.scss";
+import { RecordList, RecordLink } from "../components/RecordList";
 import supabase from '@src/utils/supabase.ts'
 
 const GAP = 100;
@@ -27,6 +27,10 @@ export default function AdminMembers() {
     // const supabase = supabase; // ↁEctxにsupabase入れてなぁE��ら、supabaseの取り方に合わせて
     const refreshMembers = ctx.lists.members.refresh;
 
+    const [ordering, setOrdering] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [orderError, setOrderError] = useState(false);
+    const [query, setQuery] = useState("");
     const [membersUI, setMembersUI] = useState([]);
 
     useEffect(() => {
@@ -35,6 +39,8 @@ export default function AdminMembers() {
 
     const onReorder = useCallback(
         async ({ newIndex, nextItems }) => {
+            setOrderError(false);
+            setSaving(true);
             setMembersUI(nextItems);
 
             const moved = nextItems[newIndex];
@@ -42,17 +48,24 @@ export default function AdminMembers() {
             const next = nextItems[newIndex + 1];
             const newOrder = calcDisplayOrder(prev?.display_order, next?.display_order);
 
-            const res = await supabase
-                .from("members")
-                .update({ display_order: newOrder })
-                .eq("id", moved.id);
-
-            if (res.error) {
+            try {
+                const res = await supabase
+                    .from("members")
+                    .update({ display_order: newOrder })
+                    .eq("id", moved.id);
+                if (res.error) {
+                    setOrderError(true);
+                    await refreshMembers();
+                } else {
+                    setMembersUI((arr) =>
+                        arr.map((m) => (m.id === moved.id ? { ...m, display_order: newOrder } : m))
+                    );
+                }
+            } catch {
+                setOrderError(true);
                 await refreshMembers();
-            } else {
-                setMembersUI((arr) =>
-                    arr.map((m) => (m.id === moved.id ? { ...m, display_order: newOrder } : m))
-                );
+            } finally {
+                setSaving(false);
             }
         },
         [refreshMembers]
@@ -61,31 +74,49 @@ export default function AdminMembers() {
     if (membersLoading) return <div className="admin-view">Loading...</div>;
     if (membersError) return <div className="admin-view">Error: {membersError}</div>;
 
-    return (
-        <div className="admin-view">
-            <h1 className="admin-view__title">Manage Members</h1>
+    const search = query.replace(/\s/g, "").toLowerCase();
+    const rows = ordering ? membersUI : membersUI.filter((m) =>
+        [m.name, m.hurigana, m.affiliation_label, m.role].join("").replace(/\s/g, "").toLowerCase().includes(search)
+    );
+    const memberInfo = (m) => (
+        <span className="records__body">
+            <b>{m.name || `member#${m.id}`}</b>
+            <span className="records__badge" data-public={Number(m.state_flag) === 1}>
+                {Number(m.state_flag) === 1 ? "公開中" : "非公開"}
+            </span>
+            <small>{[m.affiliation_label, m.role].filter(Boolean).join("　")}</small>
+        </span>
+    );
 
-            <div className="admin-view__stack">
-                <Link to="new" className="admin-view__link" data-visual="button">
-                    追加
-                </Link>
-                <p className="admin-view__hint">右手のトグルで、web上の表示順を変更できます。</p>
-                <div className="admin-view__list">
+    return (
+        <>
+            <RecordList
+                title="劇団員"
+                count={rows.length}
+                actions={<>
+                    <button type="button" disabled={saving} onClick={() => setOrdering(!ordering)}>
+                        {ordering ? "完了" : "表示順を変更"}
+                    </button>
+                    {!ordering && <Link to="new">＋ 追加</Link>}
+                </>}
+                controls={ordering
+                    ? <span role="status">{saving ? "保存中…" : "上下ボタンやドラッグで変更すると、その都度保存されます。"}</span>
+                    : <input type="search" aria-label="劇団員を検索" placeholder="検索" value={query} onChange={(e) => setQuery(e.target.value)} />}
+            >
+                {orderError && <p role="alert">表示順を保存できませんでした。再度お試しください。</p>}
+                {ordering ? (
                     <SortableList
                         items={membersUI}
                         getId={(m) => m.id}
                         onReorder={onReorder}
-                        className="admin-view__list-inner"
-                        renderItem={(m) => (
-                            <Link to={String(m.id)} className="admin-view__link">
-                                <div className="admin-view__name">{m.name ?? `member#${m.id}`}</div>
-                            </Link>
-                        )}
+                        disabled={saving}
+                        renderItem={memberInfo}
                     />
-                </div>
-            </div>
-
+                ) : rows.map((m) => (
+                    <RecordLink key={m.id} id={m.id}>{memberInfo(m)}</RecordLink>
+                ))}
+            </RecordList>
             <Outlet context={ctx} />
-        </div>
+        </>
     );
 }
