@@ -67,6 +67,33 @@ test('each target check reports a fixed code before any API call', async () => {
   assert.equal(calls, 0)
 })
 
+function run(values) {
+  const script = fileURLToPath(new URL('./sync-production-pages.mjs', import.meta.url))
+  return spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,globalThis.fetch=()=>process.exit(99)', script,
+  ], { env: { ...env, ...values }, encoding: 'utf8' })
+}
+
+test('required inputs report only fixed GitHub names and scopes before any request', async () => {
+  const fields = ['VITE_SUPABASE_ANON_KEY', 'IMG_ORIGIN', ...secrets, 'CLOUDFLARE_API_TOKEN']
+  const scope = name => secrets.includes(name) || name === 'CLOUDFLARE_API_TOKEN' ? 'Secrets' : 'Variables'
+  let calls = 0
+  for (const names of [...fields.map(name => [name]), fields]) {
+    const change = Object.fromEntries(names.map(name => [name, ' \t ']))
+    await assert.rejects(syncProduction({ ...env, ...change }, () => { calls++ }), { message: 'PAGES_INPUT' })
+    const result = run({ ...change, UNMANAGED: 'private\n::warning::injected' })
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, '')
+    assert.deepEqual(result.stderr.trim().split(/\r?\n/), names.map(name =>
+      '::error::PAGES_INPUT GitHub ' + scope(name) + ' / ' + name + ' の検証に失敗しました。'))
+  }
+  assert.equal(calls, 0)
+  const missing = run({ IMG_KEY: undefined })
+  assert.equal(missing.status, 1)
+  assert.equal(missing.stderr, run({ IMG_KEY: ' ' }).stderr)
+  assert.equal(run({ IMG_KEY: '', GITHUB_REF: 'other' }).stderr, run({ GITHUB_REF: 'other' }).stderr)
+})
+
 test('multiple target errors emit only fixed annotations and never send requests', async () => {
   const change = { CLOUDFLARE_PAGES_BRANCH: 'private\n::warning::injected', VITE_SUPABASE_URL: '' }
   let calls = 0
@@ -74,10 +101,6 @@ test('multiple target errors emit only fixed annotations and never send requests
     { message: 'PAGES_TARGET_BRANCH, PAGES_TARGET_SUPABASE_URL' })
   assert.equal(calls, 0)
 
-  const script = fileURLToPath(new URL('./sync-production-pages.mjs', import.meta.url))
-  const run = values => spawnSync(process.execPath, [
-    '--import', 'data:text/javascript,globalThis.fetch=()=>process.exit(99)', script,
-  ], { env: { ...env, ...values }, encoding: 'utf8' })
   const result = run(change)
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')

@@ -28,9 +28,11 @@ function validInput(value) {
   return typeof value === 'string' && Boolean(value.trim())
 }
 
-function required(value) {
-  if (!validInput(value)) throw new Error('PAGES_INPUT')
-  return value
+class InputError extends Error {
+  constructor(fields) {
+    super('PAGES_INPUT')
+    this.fields = fields
+  }
 }
 
 export async function syncProduction(env, request = fetch) {
@@ -50,6 +52,15 @@ export async function syncProduction(env, request = fetch) {
   }
   if (errors.length) throw new TargetError(errors)
 
+  const invalid = []
+  for (const name of ['VITE_SUPABASE_ANON_KEY', 'IMG_ORIGIN']) {
+    if (!validInput(env[name])) invalid.push('Variables / ' + name)
+  }
+  for (const name of [...secretNames, 'CLOUDFLARE_API_TOKEN']) {
+    if (!validInput(env[name])) invalid.push('Secrets / ' + name)
+  }
+  if (invalid.length) throw new InputError(invalid)
+
   const vars = {
     SUPABASE_URL: env.VITE_SUPABASE_URL,
     SUPABASE_ANON_KEY: env.VITE_SUPABASE_ANON_KEY,
@@ -58,11 +69,11 @@ export async function syncProduction(env, request = fetch) {
     IMG_ORIGIN: env.IMG_ORIGIN,
   }
   const env_vars = {}
-  for (const [name, value] of Object.entries(vars)) env_vars[name] = { type: 'plain_text', value: required(value) }
-  for (const name of secretNames) env_vars[name] = { type: 'secret_text', value: required(env[name]) }
+  for (const [name, value] of Object.entries(vars)) env_vars[name] = { type: 'plain_text', value }
+  for (const name of secretNames) env_vars[name] = { type: 'secret_text', value: env[name] }
 
   const url = 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/pages/projects/' + project
-  const headers = { Authorization: 'Bearer ' + required(env.CLOUDFLARE_API_TOKEN), 'Content-Type': 'application/json' }
+  const headers = { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' }
   async function call(method, body) {
     try {
       const response = await request(url, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(30000) })
@@ -88,7 +99,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       for (const code of error.codes) console.error('::error::' + code + ' ' + targetMessages[code])
       return
     }
-    const code = ['PAGES_INPUT', 'PAGES_PREFLIGHT', 'PAGES_SYNC'].includes(error?.message)
+    if (error instanceof InputError) {
+      for (const field of error.fields) console.error('::error::PAGES_INPUT GitHub ' + field + ' の検証に失敗しました。')
+      return
+    }
+    const code = ['PAGES_PREFLIGHT', 'PAGES_SYNC'].includes(error?.message)
       ? error.message : 'PAGES_SYNC'
     console.error('::error::' + code + ' 本番Pagesの設定同期を中止しました。運用手順を確認してください。')
   })
