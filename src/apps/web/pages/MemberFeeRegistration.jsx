@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { pageVariants, pageTransition } from "@src/assets/_pageVariants.js";
 import "./MemberFeeRegistration.scss";
@@ -16,18 +16,14 @@ function tokenFromHash() {
 }
 
 function readRegistrationToken() {
+    // 新しく開いたリンクを優先し、不正なリンクで前の団員に戻らないようにする。
+    if (window.location.hash.startsWith("#token=")) return tokenFromHash();
     try {
         const stored = window.sessionStorage.getItem(REGISTRATION_STORAGE_KEY)?.trim() ?? "";
-        if (TOKEN_PATTERN.test(stored)) return stored;
+        return TOKEN_PATTERN.test(stored) ? stored : "";
     } catch {
-        // storageが利用できない場合はfragmentを直接利用する。
+        return "";
     }
-
-    const fragmentToken = tokenFromHash();
-    if (fragmentToken && window.location.hash) {
-        window.history.replaceState(window.history.state, "", REGISTRATION_PATH);
-    }
-    return fragmentToken;
 }
 
 function clearRegistrationToken() {
@@ -58,7 +54,40 @@ function PageMotion({ children, onEntered }) {
 }
 
 export default function MemberFeeRegistration({ onEntered }) {
-    const [token] = useState(readRegistrationToken);
+    const [link, setLink] = useState(() => ({ token: readRegistrationToken(), revision: 0 }));
+
+    useLayoutEffect(() => {
+        // 同じパスへの貼り直しはページを再読込しないため、同じリンクでも再照会する。
+        const receiveLink = (event) => {
+            if (window.location.pathname !== REGISTRATION_PATH || !window.location.hash.startsWith("#token=")) return;
+            const token = tokenFromHash();
+            clearRegistrationToken();
+            if (token) {
+                try {
+                    window.sessionStorage.setItem(REGISTRATION_STORAGE_KEY, token);
+                } catch {
+                    // 保存できない場合も今回の画面内でのみ利用する。
+                }
+            }
+            window.history.replaceState(window.history.state, "", REGISTRATION_PATH);
+            // 初回はストレージが使えなくても初期値で照会済み。貼り直し時だけ再作成する。
+            setLink((prev) => !event && prev.token === token ? prev : { token, revision: prev.revision + 1 });
+        };
+        window.addEventListener("hashchange", receiveLink);
+        receiveLink();
+        return () => window.removeEventListener("hashchange", receiveLink);
+    }, []);
+
+    return <RegistrationForm key={link.revision} token={link.token} onEntered={onEntered} />;
+}
+
+function RegistrationForm({ token, onEntered }) {
+    const active = useRef(false);
+    useLayoutEffect(() => {
+        active.current = true;
+        return () => { active.current = false; };
+    }, []);
+
     const [registration, setRegistration] = useState(null);
     const [email, setEmail] = useState("");
     const [loading, setLoading] = useState(true);
@@ -84,8 +113,9 @@ export default function MemberFeeRegistration({ onEntered }) {
                 });
                 const body = await response.json();
                 if (!response.ok) throw new Error(body.error || "登録情報を確認できませんでした。");
+                if (!alive || !active.current) return;
                 if (body.registered) clearRegistrationToken();
-                if (alive) setRegistration(body);
+                setRegistration(body);
             } catch (loadError) {
                 if (alive) setError(loadError instanceof Error ? loadError.message : "登録情報を確認できませんでした。");
             } finally {
@@ -111,6 +141,7 @@ export default function MemberFeeRegistration({ onEntered }) {
                 body: JSON.stringify({ action: "start", ...payload }),
             });
             const body = await response.json();
+            if (!active.current) return;
             if (!response.ok) throw new Error(body.error || "決済ページを作成できませんでした。");
             if (!body.url) throw new Error("決済ページのURLを取得できませんでした。");
             clearRegistrationToken();
