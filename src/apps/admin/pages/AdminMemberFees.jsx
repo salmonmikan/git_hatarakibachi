@@ -23,6 +23,7 @@ const PAYMENT_STATUS_LABELS = {
 };
 
 const REREGISTERABLE_STATUSES = new Set(["CANCELED", "COMPLETED"]);
+const METHODS = { paypay: "PayPay", bank: "銀行振込", cash: "現金" };
 const MEMBER_FEE_AMOUNT = 1000;
 const PAYMENT_PAGE_SIZE = 1000;
 const WEBHOOK_ISSUE_LIMIT = 20;
@@ -48,8 +49,12 @@ function formatMonth(month) {
     return `${month.slice(0, 4)}年${Number(month.slice(5, 7))}月`;
 }
 
+function isRetired(row) {
+    return row.member.deleted_at || row.member.affiliation_code === "retired";
+}
+
 function memberName(row) {
-    return row.member.deleted_at ? `${row.member.name}（退団済み）` : row.member.name;
+    return isRetired(row) ? `${row.member.name}（退団済み）` : row.member.name;
 }
 
 function Contract({ row }) {
@@ -63,7 +68,9 @@ function Contract({ row }) {
 function PaymentBadge({ payment }) {
     let tone = "attention";
     let path = "M12 7v6m0 4v.1";
-    if (!payment) {
+    if (payment?.conflict) {
+        tone = "attention";
+    } else if (!payment) {
         tone = "muted";
         path = "M8 12h8";
     } else if (payment.hasFailed && payment.collectedAmount === 0) {
@@ -120,19 +127,28 @@ function hasOutstandingBilling(row) {
 function summarizeMonthPayments(rows) {
     if (!rows?.length) return null;
 
-    const collectedAmount = rows.reduce((total, payment) => {
+    const receipt = rows.find((item) => item.method);
+    const invoices = rows.filter((item) => !item.method);
+    const squareAmount = invoices.reduce((total, payment) => {
         if (["PAID", "PARTIAL", "PARTIALLY_REFUNDED"].includes(payment.status)) {
             return total + Number(payment.amount || 0);
         }
         return total;
     }, 0);
+    // Squareの遅延通知で入金が重なった場合は二重計上せず、手動記録は照合用に残す。
+    const conflict = Boolean(receipt && squareAmount > 0);
+    const collectedAmount = squareAmount || receipt?.amount || 0;
     const hasFailed = rows.some((payment) => payment.status === "FAILED");
     const allRefunded = rows.every((payment) => payment.status === "REFUNDED");
     const hasRefund = rows.some((payment) => ["REFUNDED", "PARTIALLY_REFUNDED"].includes(payment.status));
     const count = rows.length;
 
     let label;
-    if (collectedAmount > MEMBER_FEE_AMOUNT) {
+    if (conflict) {
+        label = `要確認：Squareと${METHODS[receipt.method]}`;
+    } else if (receipt) {
+        label = METHODS[receipt.method] + (hasFailed ? " / 決済失敗あり" : "・入金済");
+    } else if (collectedAmount > MEMBER_FEE_AMOUNT) {
         label = `過入金 ${collectedAmount.toLocaleString("ja-JP")}円（請求${count}件）`;
     } else if (collectedAmount === MEMBER_FEE_AMOUNT) {
         if (hasFailed) {
@@ -160,6 +176,8 @@ function summarizeMonthPayments(rows) {
     }
 
     return {
+        receipt,
+        conflict,
         collectedAmount,
         count,
         hasFailed,
@@ -168,14 +186,15 @@ function summarizeMonthPayments(rows) {
     };
 }
 
-async function fetchAllPayments() {
+async function fetchAllPayments(manual = false) {
     const rows = [];
     let from = 0;
 
     while (true) {
-        const { data, error } = await supabase
-            .from("member_fee_payments")
-            .select("*")
+        const source = manual
+            ? supabase.from("member_fee_receipts").select("id,member_id,target_month,amount,paid_at,method").eq("voided", false)
+            : supabase.from("member_fee_payments").select("id,member_id,target_month,amount,paid_at,status");
+        const { data, error } = await source
             .order("target_month", { ascending: false })
             .order("paid_at", { ascending: false })
             .order("id", { ascending: false })
@@ -206,6 +225,14 @@ export default function AdminMemberFees() {
     const [query, setQuery] = useState("");
     const [detail, setDetail] = useState(null);
     const drawer = useRef(null);
+    const [scope, setScope] = useState("current");
+    const [annual, setAnnual] = useState(false);
+    const [detailMonth, setDetailMonth] = useState(currentMonth);
+    const [saving, setSaving] = useState(false);
+    const [saveError, setSaveError] = useState("");
+    const [revision, setRevision] = useState(0);
+    const months = Array.from({ length: 12 }, (_, i) => shiftMonth(selectedMonth, -i))
+        .filter((m) => m >= "0001-01-01");
 
     function setFilter(key) {
         const params = new URLSearchParams(searchParams);
@@ -220,10 +247,32 @@ export default function AdminMemberFees() {
         setFilter("");
     }
 
-    function openDetails(row) {
+    function openDetails(row, month = selectedMonth) {
+        setDetailMonth(month);
+        setSaveError("");
         setDetail(row);
         drawer.current.showModal();
         drawer.current.scrollTop = 0;
+    }
+
+    async function saveReceipt(method, receipt) {
+        const action = receipt ? "の受取記録を取り消します" : "を受取済みにします";
+        if (saving || !window.confirm(`${memberName(detail)}・${formatMonth(detailMonth)}分・${METHODS[method]} 1,000円${action}か？\nSquareの請求や返金は行いません。`)) return;
+        setSaving(true);
+        try {
+            const table = supabase.from("member_fee_receipts");
+            const request = receipt
+                ? table.update({ voided: true }).eq("id", receipt.id).eq("voided", false)
+                : table.insert({ member_id: detail.member_id, target_month: detailMonth, method });
+            const { error } = await request.select("id").single();
+            if (error) throw error;
+            drawer.current.close();
+            setRevision((value) => value + 1);
+        } catch {
+            setSaveError("保存結果を確認できません。画面を再読み込みして入金状況を確認してください。");
+        } finally {
+            setSaving(false);
+        }
     }
 
     useEffect(() => {
@@ -233,12 +282,13 @@ export default function AdminMemberFees() {
             setLoading(true);
             setError("");
 
-            const [billingResult, paymentsResult, webhookResult] = await Promise.all([
+            const [billingResult, paymentsResult, receiptsResult, webhookResult] = await Promise.all([
                 supabase
                     .from("member_billing")
-                    .select("*, member:members(id,name,deleted_at)")
+                    .select("*, member:members(id,name,deleted_at,affiliation_code)")
                     .order("member_id", { ascending: true }),
                 fetchAllPayments(),
+                fetchAllPayments(true),
                 supabase
                     .from("square_webhook_events")
                     .select("event_id,event_type,status,detail,received_at")
@@ -248,17 +298,20 @@ export default function AdminMemberFees() {
             ]);
 
             if (!alive) return;
-            const firstError = billingResult.error || paymentsResult.error || webhookResult.error;
+            const firstError = billingResult.error || paymentsResult.error || receiptsResult.error || webhookResult.error;
             if (firstError) {
+                setBillingRows([]);
                 setError(firstError.message);
                 setLoading(false);
                 return;
             }
 
+            const records = [...paymentsResult.data, ...receiptsResult.data];
+            const withHistory = new Set(records.map((item) => item.member_id));
             setBillingRows((billingResult.data ?? []).filter((row) => (
-                row.member && (!row.member.deleted_at || hasOutstandingBilling(row))
+                row.member && (!row.member.deleted_at || hasOutstandingBilling(row) || withHistory.has(row.member_id))
             )));
-            setPayments(paymentsResult.data ?? []);
+            setPayments(records);
             setWebhookIssues(webhookResult.data ?? []);
             setLoading(false);
         };
@@ -267,7 +320,7 @@ export default function AdminMemberFees() {
         return () => {
             alive = false;
         };
-    }, []);
+    }, [revision]);
 
     const paymentSummaryByMemberAndMonth = useMemo(() => {
         const groups = new Map();
@@ -304,6 +357,7 @@ export default function AdminMemberFees() {
     })), [billingRows, paymentSummaryByMemberAndMonth, selectedMonth]);
 
     const total = entries.reduce((sum, entry) => sum + (entry.payment?.collectedAmount ?? 0), 0);
+    const conflicts = entries.filter(({ payment }) => payment?.conflict).length;
     const filters = [
         { key: "paid", label: "入金済", tone: "paid", rows: entries.filter(({ payment }) => payment?.isPaid) },
         { key: "failed", label: "決済失敗", tone: "failed", rows: entries.filter(({ payment }) => payment?.hasFailed) },
@@ -311,16 +365,19 @@ export default function AdminMemberFees() {
     ];
     const filter = filters.find(({ key }) => key === searchParams.get("filter"));
     const searchText = query.replace(/\s/g, "");
-    const visible = (filter?.rows ?? entries).filter(({ row }) => memberName(row).replace(/\s/g, "").includes(searchText));
+    const visible = (filter?.rows ?? entries).filter(({ row }) =>
+        (scope === "all" || Boolean(isRetired(row)) === (scope === "retired"))
+        && memberName(row).replace(/\s/g, "").includes(searchText));
+    const selected = detail && paymentSummaryByMemberAndMonth.get(`${detail.member_id}:${detailMonth}`);
 
     const history = useMemo(() => {
         if (!detail) return [];
-        const months = new Set([selectedMonth, currentMonth, shiftMonth(currentMonth, -1), shiftMonth(currentMonth, -2)]);
+        const months = new Set([detailMonth, selectedMonth, currentMonth, shiftMonth(currentMonth, -1), shiftMonth(currentMonth, -2)]);
         for (const payment of payments) {
             if (payment.member_id === detail.member_id && payment.target_month <= currentMonth) months.add(payment.target_month);
         }
         return [...months].sort().reverse();
-    }, [currentMonth, selectedMonth, detail, payments]);
+    }, [currentMonth, selectedMonth, detailMonth, detail, payments]);
 
     const copyRegistrationLink = async (row) => {
         const link = `${getPublicSiteOrigin()}/member-fee/register#token=${row.registration_token}`;
@@ -333,6 +390,7 @@ export default function AdminMemberFees() {
         }
     };
 
+    if (error && !billingRows.length) return <div className="member-fees-alert" role="alert">団員費を取得できません。再読み込みしてください。</div>;
     if (loading) return <div className="admin-view">Loading...</div>;
 
     return (
@@ -364,7 +422,7 @@ export default function AdminMemberFees() {
             <section className="member-fees-summary">
                 <h2 aria-live="polite">{formatMonth(selectedMonth)}分の入金</h2>
                 <div className="member-fees-stats">
-                    <button type="button" onClick={() => setFilter("")} title="団員全員を表示">
+                    <button type="button" onClick={() => setFilter("")} title="入金状態の絞り込みを解除">
                         入金合計<strong>¥{total.toLocaleString("ja-JP")}</strong>
                     </button>
                     {filters.map(({ key, label, tone, rows }) => (
@@ -374,8 +432,14 @@ export default function AdminMemberFees() {
                         </button>
                     ))}
                 </div>
-                <small>人数を押すと一覧を絞り込めます。契約は現在、最終入金は全期間の情報です。</small>
+                <small>集計は退団者を含みます。人数を押すと一覧を絞り込めます。契約は現在、最終入金は全期間の情報です。</small>
             </section>
+
+            {conflicts > 0 && (
+                <div className="member-fees-alert" role="alert">
+                    Squareと手動記録が重複しています（{conflicts}人）。合計はSquare分のみを含みます。「すべて」で確認してください。
+                </div>
+            )}
 
             {webhookIssues.length > 0 && (
                 <details className="member-fees-issues">
@@ -410,9 +474,43 @@ export default function AdminMemberFees() {
                 <div className="member-fees-toolbar">
                     <h2 aria-live="polite">{filter?.label ?? "団員一覧"}<small>{visible.length}人</small></h2>
                     {(filter || query) && <button type="button" onClick={() => setFilter("")}>絞り込み解除</button>}
+                    <select aria-label="所属" value={scope} onChange={(event) => setScope(event.target.value)}>
+                        <option value="current">退団以外</option>
+                        <option value="retired">退団のみ</option>
+                        <option value="all">すべて</option>
+                    </select>
+                    <button type="button" aria-pressed={annual} onClick={() => setAnnual(!annual)}>
+                        {annual ? "月別一覧に戻る" : "過去12か月"}
+                    </button>
                     <input type="search" value={query} placeholder="団員名で検索" aria-label="団員名で検索"
                         onChange={(event) => setQuery(event.target.value)} />
                 </div>
+                {annual ? (
+                    <div className="fee-matrix" role="region" aria-label="団員別の入金履歴" tabIndex={0}>
+                        <table>
+                            <caption>各月のセルから受取を記録できます。記号「—」は入金記録なしです。</caption>
+                            <thead><tr><th scope="col">団員</th>{months.map((m) => (
+                                <th key={m} scope="col">{m.slice(0, 7).replace("-", "/")}</th>
+                            ))}</tr></thead>
+                            <tbody>{visible.map(({ row }) => (
+                                <tr key={row.id}>
+                                    <th scope="row">{memberName(row)}</th>
+                                    {months.map((m) => {
+                                        const item = paymentSummaryByMemberAndMonth.get(`${row.member_id}:${m}`);
+                                        const label = item?.conflict ? "要確認" : METHODS[item?.receipt?.method] ?? item?.label ?? "—";
+                                        return <td key={m}>
+                                            <button type="button" onClick={() => openDetails(row, m)}
+                                                aria-label={`${memberName(row)} ${formatMonth(m)} ${item?.label ?? "記録なし"}`}
+                                                data-tone={item?.conflict || item?.hasFailed ? "attention" : item?.isPaid ? "paid" : ""}>
+                                                {label}
+                                            </button>
+                                        </td>;
+                                    })}
+                                </tr>
+                            ))}</tbody>
+                        </table>
+                    </div>
+                ) : (
                 <table className="member-fees-table">
                     <thead>
                         <tr>
@@ -437,7 +535,7 @@ export default function AdminMemberFees() {
                                         <div className="member-fees-actions">
                                             {deactivated ? (
                                                 <span title="Square側で既存Subscriptionを再開してください">要再開</span>
-                                            ) : !registered && (
+                                            ) : !registered && !row.member.deleted_at && (
                                                 <button type="button" onClick={(event) => {
                                                     event.stopPropagation();
                                                     copyRegistrationLink(row);
@@ -455,17 +553,19 @@ export default function AdminMemberFees() {
                         })}
                     </tbody>
                 </table>
+                )}
                 {!visible.length && <p>該当する団員はいません。</p>}
             </div>
 
             <dialog className="member-fees-drawer" ref={drawer} aria-labelledby="fee-detail-title"
+                onCancel={(event) => { if (saving) event.preventDefault(); }}
                 onClose={() => setDetail(null)}
                 onClick={(event) => {
-                    if (event.clientX < event.currentTarget.getBoundingClientRect().left) drawer.current.close();
+                    if (!saving && event.clientX < event.currentTarget.getBoundingClientRect().left) drawer.current.close();
                 }}>
                 <div className="member-fees-drawer__heading">
                     <h2 id="fee-detail-title">団員費の詳細</h2>
-                    <button type="button" aria-label="閉じる" onClick={() => drawer.current.close()}>
+                    <button type="button" aria-label="閉じる" disabled={saving} onClick={() => drawer.current.close()}>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
                     </button>
                 </div>
@@ -477,6 +577,20 @@ export default function AdminMemberFees() {
                             <div><dt>決済メール</dt><dd>{detail.billing_email || "—"}</dd></div>
                             <div><dt>最終入金</dt><dd>{formatDate(lastPaymentByMember.get(detail.member_id)?.paid_at)}</dd></div>
                         </dl>
+                        <h4>{formatMonth(detailMonth)}分の受取</h4>
+                        <PaymentBadge payment={selected} />
+                        <div className="fee-receipt">
+                            {selected?.receipt ? (
+                                <button type="button" disabled={saving || !!saveError}
+                                    onClick={() => saveReceipt(selected.receipt.method, selected.receipt)}>受取記録を取り消す</button>
+                            ) : !detail.member.deleted_at && !selected?.collectedAmount && Object.entries(METHODS).map(([method, label]) => (
+                                <button type="button" key={method} disabled={saving || !!saveError}
+                                    onClick={() => saveReceipt(method)}>{label}</button>
+                            ))}
+                        </div>
+                        {selected?.conflict && <p role="alert">Square入金と手動記録が重複しています。集計にはSquare分だけを含めています。</p>}
+                        {saveError && <p role="alert">{saveError}</p>}
+                        <small>手動記録は月額1,000円です。Squareの自動請求は停止しません。</small>
                         <h4>入金履歴</h4>
                         <dl>
                             {history.map((month) => (
