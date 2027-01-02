@@ -53,6 +53,21 @@
         input, select { width: 210px; max-width: 100%; min-width: 0; color: #111827; }
         select { width: 170px; }
     }
+    .records__filters, .records__pager, .records__pager div {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        max-width: 100%;
+    }
+    .records__filters { width: 100%; }
+    .records__pager {
+        border-top: 1px solid #e5e7eb;
+        padding-top: 14px;
+        justify-content: space-between;
+        font-size: 13px;
+        div { margin-left: auto; }
+    }
     .records__row, .sortable-row {
         display: flex;
         align-items: center;

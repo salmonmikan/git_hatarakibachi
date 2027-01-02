@@ -30,6 +30,7 @@ export default function AdminMembers() {
     const [ordering, setOrdering] = useState(false);
     const [saving, setSaving] = useState(false);
     const [orderError, setOrderError] = useState(false);
+    const [scope, setScope] = useState("current");
     const [query, setQuery] = useState("");
     const [membersUI, setMembersUI] = useState([]);
 
@@ -76,6 +77,7 @@ export default function AdminMembers() {
 
     const search = query.replace(/\s/g, "").toLowerCase();
     const rows = ordering ? membersUI : membersUI.filter((m) =>
+        (scope === "all" || (m.affiliation_code === "retired") === (scope === "retired")) &&
         [m.name, m.hurigana, m.affiliation_label, m.role].join("").replace(/\s/g, "").toLowerCase().includes(search)
     );
     const memberInfo = (m) => (
@@ -100,8 +102,15 @@ export default function AdminMembers() {
                     {!ordering && <Link to="new">＋ 追加</Link>}
                 </>}
                 controls={ordering
-                    ? <span role="status">{saving ? "保存中…" : "上下ボタンやドラッグで変更すると、その都度保存されます。"}</span>
-                    : <input type="search" aria-label="劇団員を検索" placeholder="検索" value={query} onChange={(e) => setQuery(e.target.value)} />}
+                    ? <span role="status">{saving ? "保存中…" : "退団者を含む全員の表示順です。変更はその都度保存されます。"}</span>
+                    : <>
+                        <select aria-label="退団状態で絞り込み" value={scope} onChange={(e) => setScope(e.target.value)}>
+                            <option value="current">退団以外</option>
+                            <option value="retired">退団のみ</option>
+                            <option value="all">すべて</option>
+                        </select>
+                        <input type="search" aria-label="劇団員を検索" placeholder="検索" value={query} onChange={(e) => setQuery(e.target.value)} />
+                    </>}
             >
                 {orderError && <p role="alert">表示順を保存できませんでした。再度お試しください。</p>}
                 {ordering ? (

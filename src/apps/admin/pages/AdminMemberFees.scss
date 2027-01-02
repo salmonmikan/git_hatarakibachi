@@ -373,3 +373,45 @@ body:has(.member-fees-drawer[open]) { overflow: hidden; }
     .member-fees-month input { flex: 1; }
     .member-fees-toolbar input { font-size: 16px; }
 }
+
+.member-fees-toolbar select, .fee-receipt button, .member-fees-toolbar button[aria-pressed] {
+    background: white;
+    color: inherit;
+    padding: 9px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.fee-receipt {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 12px 0;
+    button:disabled { opacity: .55; }
+}
+
+.fee-matrix {
+    overflow-x: auto;
+    max-width: 100%;
+
+    table { border-spacing: 0; width: 100%; }
+    caption { text-align: left; padding-bottom: 12px; color: #59616e; }
+    th, td {
+        min-width: 90px;
+        border-top: 1px solid var(--color-border);
+        text-align: center;
+        font-size: 13px;
+        padding: 4px 0;
+    }
+    th:first-child {
+        position: sticky;
+        left: 0;
+        text-align: left;
+        width: 112px;
+        background: white;
+        box-shadow: 1px 0 var(--color-border);
+        padding: 10px 8px 10px 0;
+    }
+    button { width: 100%; min-height: 44px; }
+}

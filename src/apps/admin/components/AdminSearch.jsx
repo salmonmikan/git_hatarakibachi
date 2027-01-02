@@ -1,4 +1,4 @@
-import { RecordList } from "./RecordList";
+import PagedRecords from "./PagedRecords";
 import { useMemo, useState } from "react";
 
 
@@ -17,9 +17,14 @@ export default function AdminSearch({ ctx, credits, children }) {
     }, [credits, q, memberId]);
 
     return (
-        <RecordList
+        <PagedRecords
             title="クレジット"
-            count={filtered.length}
+            rows={filtered}
+            fields={[
+                { label: "活動日", value: (row) => row.credit_date },
+                { label: "タイトル", value: (row) => row.credit_title },
+                { label: "団員名", value: (row) => row.member?.name },
+            ]}
             controls={
                 <>
                     <input
@@ -45,7 +50,7 @@ export default function AdminSearch({ ctx, credits, children }) {
                 </>
             }
         >
-            {children(filtered)}
-        </RecordList>
+            {children}
+        </PagedRecords>
     );
 }

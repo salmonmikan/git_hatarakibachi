@@ -2,6 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
+import Breadcrumbs from "./Layout/Breadcrumbs.jsx";
+
 export default function EntityEditModal({
     list,                 // lists.xxx
     entityName = "Item",
@@ -136,7 +138,7 @@ export default function EntityEditModal({
         <dialog
             ref={dialogRef}
             className="mem-modal"
-            aria-labelledby="edit-title"
+            aria-label={entityName + (isNew ? "を追加" : "を編集")}
             onCancel={(event) => {
                 event.preventDefault();
                 if (!busy) onClose();
@@ -148,7 +150,7 @@ export default function EntityEditModal({
         >
             <div className="mem-modal__panel">
                 <header className="mem-modal__header">
-                    <h2 className="mem-modal__title" id="edit-title">{entityName}{isNew ? "を追加" : "を編集"}</h2>
+                    <Breadcrumbs busy={busy} />
                     <button className="mem-modal__close" aria-label="閉じる" onClick={onClose} disabled={busy}>
                         <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="1.7" />
